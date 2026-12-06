@@ -68,6 +68,12 @@ main section { padding: var(--space-12) 0; }
 .app-card .facts li::before { content: "·"; margin-right: var(--space-2); color: var(--ocean); font-weight: 600; }
 .status { color: var(--ocean); }
 .app-card .button { align-self: flex-start; margin-top: auto; }
+.app-head { display: flex; align-items: center; gap: var(--space-4); }
+.app-head h3 { margin: var(--space-1) 0 0; }
+.app-head .pill { display: inline-block; }
+.app-icon { flex: none; width: 64px; height: 64px; border-radius: var(--radius-md); }
+.app-card .app-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: auto; }
+.app-card .app-links .button { margin-top: 0; }
 .pill { align-self: flex-start; background: var(--blush); color: var(--on-accent); border-radius: var(--radius-full); padding: var(--space-1) var(--space-3); }
 
 /* Contact */
