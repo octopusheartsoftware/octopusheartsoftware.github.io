@@ -502,7 +502,7 @@
         if (cp) {
           const gx = at.x + cp.gx * s, gy = at.y + cp.gz * D.K * s;
           items.push({ z: at.z + cp.gz, pri: 3, x: gx, draw: () => Clay.drawCap(ctx, gx, gy - cp.h * D.C * s, gy, s, colorOf(id),
-            (u.armor || 0) === 0, cp.spin, Math.max(0.8, a.alpha), (u.armor || 0) >= 3) });
+            (u.armor || 0) === 0, cp.spin, Math.max(0.8, a.alpha), (u.armor || 0) >= 3, Clay.capShape && Clay.capShape(u)) });
         }
       } else see.push(draw);
     });

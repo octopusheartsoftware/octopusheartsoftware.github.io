@@ -546,7 +546,8 @@
     if (Clay.dropsCap && !Clay.dropsCap(u)) return;
     const away = Clay.awayOf(d), cp = Clay.CAP_REST(away);
     const gx = x + (cp.gx - away.x * 0.5) * s, gy = y + (cp.gz - away.z * 0.5) * K * s;
-    Clay.drawCap(ctx, gx, gy - cp.h * CC * s, gy, s, Clay.colorOf(u), (u.armor || 0) === 0, cp.spin, alpha, (u.armor || 0) >= 3);
+    Clay.drawCap(ctx, gx, gy - cp.h * CC * s, gy, s, Clay.colorOf(u), (u.armor || 0) === 0, cp.spin, alpha, (u.armor || 0) >= 3,
+      Clay.capShape && Clay.capShape(u));
   };
 
   // Shade the hexes a soldier could shoot from a hex: darker at normal range, paler at long range.
