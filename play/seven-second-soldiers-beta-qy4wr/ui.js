@@ -215,7 +215,17 @@
   // spreads the drawing out so the eye can follow it. Each game second gets a moment for movement,
   // then half a real second per shot (alternating sides), so busy seconds simply take longer.
   // All times here are real seconds from the start of playback.
-  const MOVE = 0.45, SHOT_GAP = 0.5, END = 0.35, FLIGHT = 0.14, BULLET_GAP = 0.06, TAIL = 0.5;
+  const MOVE = 0.45, SHOT_GAP = 0.5, END = 0.35, TAIL = 0.5;
+  // How each weapon looks when it fires (drawing only; the rules are the same). Every new weapon
+  // gets its own entry so its shots can be told apart at a glance.
+  //   gap: time between bullets; flight: time in the air; spread: fan of the pellets (radians);
+  //   dot / trail: size of each bullet and its streak; blast: a wide muzzle flash; sound: launch sound.
+  const SHOT_LOOK = {
+    pistol: { gap: 0.13, flight: 0.16, spread: 0, dot: 0.075, trail: 0.2, sound: 'pop' },
+    rifle: { gap: 0.06, flight: 0.14, spread: 0, dot: 0.085, trail: 0.22, sound: 'shot' },
+    shotgun: { gap: 0, flight: 0.11, spread: 0.5, dot: 0.055, trail: 0.12, blast: true, sound: 'blast' },
+  };
+  const lookOf = (id) => SHOT_LOOK[(unitById(id) || {}).weapon] || SHOT_LOOK.rifle;
   const buildTimeline = (res) => {
     const list = [], sched = [null];
     let clock = 0;
@@ -238,10 +248,13 @@
         const base = s.cover ? s.chance / R.COVER : s.chance;
         const pBag = s.cover ? (base - s.chance) / (1 - s.chance) : 0;
         const bag = s.cover ? coverHex(fromHex, toHex) : null;
+        const look = lookOf(s.from);
         for (let j = 0; j < s.bullets; j++) {
-          const launch = fire + j * BULLET_GAP;
+          const launch = fire + j * look.gap;
           const kind = hits.has(j) ? 'hit' : (s.cover && rnd(t, i, j + 9) < pBag ? 'bag' : 'past');
-          list.push({ t, from: s.from, to: s.to, fromHex, toHex, bag, launch, arrive: launch + FLIGHT, kind, cover: s.cover, salt: t * 31 + i * 7 + j });
+          // fan: where this pellet sits across the spread, -0.5 (one edge) to 0.5 (the other).
+          const fan = s.bullets > 1 ? j / (s.bullets - 1) - 0.5 : 0;
+          list.push({ t, from: s.from, to: s.to, fromHex, toHex, bag, launch, arrive: launch + look.flight, kind, cover: s.cover, salt: t * 31 + i * 7 + j, j, fan, look });
         }
       });
       clock += dur;
@@ -370,7 +383,7 @@
     if (r > was) {
       const inside = (x) => x > was && x <= r;
       bullets.forEach((b) => {
-        if (inside(b.launch)) Snd.play('shot');
+        if (inside(b.launch) && (b.j === 0 || !b.look.blast)) Snd.play(b.look.sound);
         if (inside(b.arrive)) { if (b.kind !== 'past') Snd.play(b.kind); }
       });
       Object.keys(fellAt).forEach((id) => { if (inside(p.sched[fellAt[id]].start + p.sched[fellAt[id]].dur - END * 0.6)) Snd.play('fall'); });
@@ -420,16 +433,21 @@
     bullets.forEach((b) => {
       if (r < b.launch || r > b.arrive + 0.5) return;
       const a = D.center(S.view, b.fromHex), tc = D.center(S.view, b.toHex);
-      const ang = angle(a, tc), alpha = lit(b);
-      const side = (rnd(b.salt, 3, 5) - 0.5) * s * 0.36;
+      const ang = angle(a, tc), alpha = lit(b), look = b.look;
+      // A spread weapon fans its pellets out: each misses along its own line, and hits land across the target.
+      const side = look.spread ? b.fan * s * 0.7 + (rnd(b.salt, 3, 5) - 0.5) * s * 0.12 : (rnd(b.salt, 3, 5) - 0.5) * s * 0.36;
       let end;
-      if (b.kind === 'hit') end = { x: tc.x + Math.cos(ang + 1.57) * side * 0.5, y: tc.y + Math.sin(ang + 1.57) * side * 0.5 };
+      if (b.kind === 'hit') { const w = look.spread ? 1 : 0.5; end = { x: tc.x + Math.cos(ang + 1.57) * side * w, y: tc.y + Math.sin(ang + 1.57) * side * w }; }
       else if (b.kind === 'bag') {
         const c = b.bag ? D.center(S.view, b.bag) : { x: tc.x - Math.cos(ang) * s * 0.5, y: tc.y - Math.sin(ang) * s * 0.5 };
         end = { x: c.x + Math.cos(ang + 1.57) * side * 0.6, y: c.y + Math.sin(ang + 1.57) * side * 0.6 };
+      } else if (look.spread) {
+        const fa = ang + b.fan * look.spread + (rnd(b.salt, 7, 2) - 0.5) * 0.1, len = Math.hypot(tc.x - a.x, tc.y - a.y) + s * 0.9;
+        end = { x: a.x + Math.cos(fa) * len, y: a.y + Math.sin(fa) * len };
       } else end = { x: tc.x + Math.cos(ang) * s * 0.75 + Math.cos(ang + 1.57) * side * 1.6, y: tc.y + Math.sin(ang) * s * 0.75 + Math.sin(ang + 1.57) * side * 1.6 };
+      if (look.blast && b.j === 0 && r >= b.launch && r < b.launch + 0.3) D.blast(ctx, S.view, a.x, a.y, ang, look.spread, (r - b.launch) / 0.3, colorOf(b.from), alpha);
       const k = (r - b.launch) / (b.arrive - b.launch);
-      if (k < 1) { D.bullet(ctx, S.view, a.x, a.y, end.x, end.y, k, colorOf(b.from), alpha); return; }
+      if (k < 1) { D.bullet(ctx, S.view, a.x, a.y, end.x, end.y, k, colorOf(b.from), alpha, look); return; }
       const after = (r - b.arrive) / 0.5;
       if (b.kind === 'hit') D.spark(ctx, S.view, end.x, end.y, after, colorOf(b.from), alpha);
       else if (b.kind === 'bag') D.sand(ctx, S.view, end.x, end.y, after, alpha, b.salt);

@@ -609,9 +609,11 @@
   };
 
   // One bullet in flight: a dot in the shooter's colour with a short tail.
-  D.bullet = (ctx, view, x1, y1, x2, y2, k, color, alpha) => {
+  // look (optional): the weapon's dot size and trail length, from SHOT_LOOK in ui.js.
+  D.bullet = (ctx, view, x1, y1, x2, y2, k, color, alpha, look) => {
     if (k <= 0 || k >= 1) return;
-    const s = view.size, tail = Math.max(0, k - 0.22);
+    const dot = look ? look.dot : 0.085, trail = look ? look.trail : 0.22;
+    const s = view.size, tail = Math.max(0, k - trail);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
@@ -622,12 +624,42 @@
     ctx.lineTo(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k, Math.max(2, s * 0.085), 0, Math.PI * 2);
+    ctx.arc(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k, Math.max(1.6, s * dot), 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(255,255,255,.85)';
     ctx.stroke();
+    ctx.restore();
+  };
+
+  // A shotgun's muzzle blast: a short, wide wedge of light in the shooter's colour that widens and fades.
+  D.blast = (ctx, view, x, y, ang, spread, k, color, alpha) => {
+    if (k <= 0 || k >= 1) return;
+    const s = view.size, reach = s * (0.95 + 0.75 * k), half = spread * 0.75, from = s * 0.3;
+    ctx.save();
+    ctx.globalAlpha = alpha * Math.min(1, (1 - k) * 1.6);
+    const g = ctx.createRadialGradient(x, y, from, x, y, reach);
+    g.addColorStop(0, '#fff6d8');
+    g.addColorStop(0.35, color);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * from, y + Math.sin(ang) * from);
+    ctx.arc(x, y, reach, ang - half, ang + half);
+    ctx.closePath();
+    ctx.fill();
+    // A few short streaks across the wedge so it reads as a spray, not a torch.
+    ctx.strokeStyle = '#fff6d8';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1, s * 0.035);
+    for (let i = 0; i < 5; i++) {
+      const a = ang + (i / 4 - 0.5) * half * 1.6, r1 = from + (reach - from) * (0.25 + 0.5 * k), r2 = r1 + s * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
+      ctx.lineTo(x + Math.cos(a) * r2, y + Math.sin(a) * r2);
+      ctx.stroke();
+    }
     ctx.restore();
   };
 
