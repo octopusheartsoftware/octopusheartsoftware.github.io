@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "id": 7,
+  "name": "The Long Lane",
+  "biome": "yard",
+  "showsOff": "sniper",
+  "rows": [
+    ".......",
+    ".......",
+    ".#...#.",
+    ".#.c.#.",
+    ".......",
+    ".#...#.",
+    ".#.c.#.",
+    ".......",
+    "..c.c..",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        3,
+        0
+      ],
+      "weapon": "sniper",
+      "armor": 3,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        0,
+        1
+      ],
+      "weapon": "rifle",
+      "armor": 3,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        6,
+        1
+      ],
+      "weapon": "shotgun",
+      "armor": 3,
+      "habit": "rusher"
+    },
+    {
+      "at": [
+        2,
+        4
+      ],
+      "weapon": "rifle",
+      "armor": 3,
+      "habit": "patroller",
+      "loop": [
+        [
+          2,
+          4
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          4,
+          7
+        ],
+        [
+          3,
+          7
+        ],
+        [
+          2,
+          7
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          2,
+          5
+        ]
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 280,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 70,
+      "once": true
+    }
+  ]
+}

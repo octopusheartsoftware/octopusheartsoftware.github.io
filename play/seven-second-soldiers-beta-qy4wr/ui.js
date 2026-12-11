@@ -238,6 +238,7 @@
     pistol: { gap: 0.13, flight: 0.16, spread: 0, dot: 0.075, trail: 0.2, sound: 'pop' },
     rifle: { gap: 0.06, flight: 0.14, spread: 0, dot: 0.085, trail: 0.22, sound: 'shot' },
     shotgun: { gap: 0, flight: 0.11, spread: 0.5, dot: 0.055, trail: 0.12, blast: true, sound: 'blast' },
+    sniper: { gap: 0, flight: 0.09, spread: 0, dot: 0.12, trail: 0.6, line: true, sound: 'crack' },
   };
   const lookOf = (id) => SHOT_LOOK[(unitById(id) || {}).weapon] || SHOT_LOOK.rifle;
   const buildTimeline = (res) => {
@@ -268,7 +269,7 @@
           const kind = hits.has(j) ? 'hit' : (s.cover && rnd(t, i, j + 9) < pBag ? 'bag' : 'past');
           // fan: where this pellet sits across the spread, -0.5 (one edge) to 0.5 (the other).
           const fan = s.bullets > 1 ? j / (s.bullets - 1) - 0.5 : 0;
-          list.push({ t, from: s.from, to: s.to, fromHex, toHex, bag, launch, arrive: launch + look.flight, kind, cover: s.cover, salt: t * 31 + i * 7 + j, j, fan, look });
+          list.push({ t, from: s.from, to: s.to, fromHex, toHex, bag, launch, arrive: launch + look.flight, kind, cover: s.cover, salt: t * 31 + i * 7 + j, j, fan, look, dmg: s.damage || 1 });
         }
       });
       clock += dur;
@@ -318,7 +319,7 @@
       S.last = p.res;
       S.stats = p.res.stats;
       S.taken = {};
-      p.res.shots.flat().forEach((s) => { S.taken[s.to] = (S.taken[s.to] || 0) + s.hits; });
+      p.res.shots.flat().forEach((s) => { S.taken[s.to] = (S.taken[s.to] || 0) + s.hits * (s.damage || 1); });
       S.trails = p.res.frames;
       S.squad.forEach((u) => { S.plans[u.id] = []; });
       S.cut.clear();
@@ -442,8 +443,8 @@
       D.soldier(ctx, S.view, u, at.x, at.y);
       if (focus === id) D.focusRing(ctx, S.view, at.x, at.y, colorOf(id));
       const landed = bullets.filter((b) => b.to === id && b.kind === 'hit' && b.arrive <= r).sort((a, b) => b.arrive - a.arrive);
-      const hp = Math.max(0, res.frames[0][id].hp - landed.length);
-      const lost = landed.map((b) => ({ color: colorOf(b.from), alpha: clamp01(1 - (r - b.arrive) / 2.2) }));
+      const hp = Math.max(0, res.frames[0][id].hp - landed.reduce((n, b) => n + b.dmg, 0));
+      const lost = landed.flatMap((b) => Array(b.dmg).fill({ color: colorOf(b.from), alpha: clamp01(1 - (r - b.arrive) / 2.2) }));
       D.pips(ctx, S.view, at.x, at.y, hp, R.maxHealth(u), u.armor * 3, lost);
       if (at.stopped) D.badge(ctx, at.x + S.view.size * 0.42, at.y - S.view.size * 0.45, S.view.size * 0.2, '#c0564c', '!');
     });
@@ -465,6 +466,8 @@
         const fa = ang + b.fan * look.spread + (rnd(b.salt, 7, 2) - 0.5) * 0.1, len = Math.hypot(tc.x - a.x, tc.y - a.y) + s * 0.9;
         end = { x: a.x + Math.cos(fa) * len, y: a.y + Math.sin(fa) * len };
       } else end = { x: tc.x + Math.cos(ang) * s * 0.75 + Math.cos(ang + 1.57) * side * 1.6, y: tc.y + Math.sin(ang) * s * 0.75 + Math.sin(ang + 1.57) * side * 1.6 };
+      // A sniper's shot leaves a thin straight streak along its line that fades.
+      if (look.line && r >= b.launch && r < b.launch + 0.45) D.streak(ctx, S.view, a.x, a.y, end.x, end.y, Math.min(1, (r - b.launch) / b.look.flight), (r - b.launch) / 0.45, colorOf(b.from), alpha);
       if (look.blast && b.j === 0 && r >= b.launch && r < b.launch + 0.3) D.blast(ctx, S.view, a.x, a.y, ang, look.spread, (r - b.launch) / 0.3, colorOf(b.from), alpha);
       const k = (r - b.launch) / (b.arrive - b.launch);
       if (k < 1) { D.bullet(ctx, S.view, a.x, a.y, end.x, end.y, k, colorOf(b.from), alpha, look); return; }
@@ -495,7 +498,7 @@
         if (k >= 1) return;
         ctx.save();
         ctx.globalAlpha = focus && focus !== id && !got.some((b) => b.from === focus) ? 0.15 : 1;
-        D.pop(ctx, S.view, pos[id].x, pos[id].y, Math.max(0.01, k), got.length);
+        D.pop(ctx, S.view, pos[id].x, pos[id].y, Math.max(0.01, k), got.reduce((n, b) => n + b.dmg, 0));
         ctx.restore();
       });
     });
@@ -686,9 +689,15 @@
       card.style.setProperty('--c', u.color);
       const used = R.movesUsed(u, plan), left = R.maxMoves(u) - used;
       let cells = '';
+      // A sniper's card marks the seconds it will fire (every second second of standing still).
+      const slow = R.WEAPONS[u.weapon].everyOther && up(u);
+      let still = u.still || 0;
       for (let t = 1; t <= R.SECONDS; t++) {
         let k = '';
-        if (t <= plan.length) k = Hex.same(R.posAt(u, plan, t), R.posAt(u, plan, t - 1)) ? 'wait' : 'move';
+        const moved = t <= plan.length && !Hex.same(R.posAt(u, plan, t), R.posAt(u, plan, t - 1));
+        if (t <= plan.length) k = moved ? 'move' : 'wait';
+        still = moved ? 0 : still + 1;
+        if (slow && R.firesAt(u.weapon, still)) k += ' fire';
         cells += '<span class="cell ' + k + '"></span>';
       }
       card.innerHTML =
@@ -766,12 +775,14 @@
     pistol: '<svg viewBox="0 0 60 22"><path d="M22 7h16v5H31l-1 6h-5l1-6h-4z" fill="#3a3a36"/></svg>',
     rifle: '<svg viewBox="0 0 60 22"><path d="M4 9h40v4H30l-2 6h-5l1-6h-8l-4 5H5l3-5H4z" fill="#3a3a36"/><path d="M44 10h12v2H44z" fill="#3a3a36"/></svg>',
     shotgun: '<svg viewBox="0 0 60 22"><path d="M5 11l9-3v8l-9 2z" fill="#6b4a2a"/><path d="M14 8h11v6H14z" fill="#3a3a36"/><path d="M25 8.5h26v3.5H25z" fill="#3a3a36"/><path d="M29 12h11v3.5H29z" fill="#6b4a2a"/></svg>',
+    sniper: '<svg viewBox="0 0 60 22"><path d="M2 11l10-3v7l-10 3z" fill="#6b4a2a"/><path d="M12 9h14v4h-6l-1 5h-4l1-5h-4z" fill="#3a3a36"/><path d="M26 10h32v2H26z" fill="#3a3a36"/><rect x="16" y="4" width="12" height="3.5" rx="1.7" fill="#3a3a36"/><path d="M20 7.5v1.5M24 7.5v1.5" stroke="#3a3a36" stroke-width="1.4"/></svg>',
   };
   // What each weapon does, in numbers the rules use: bullets x best chance, and reach in hexes.
   const GUN_LINE = {
     pistol: ['Pistol', '2 &times; 50%', 'reach 3'],
     rifle: ['Rifle', '3 &times; 75% still', 'reach 5'],
     shotgun: ['Shotgun', '4 &times; 80% close', 'reach 3'],
+    sniper: ['Sniper rifle', '1 &times; 4 dmg, up to 90%', 'reach 7'],
   };
   const PLATE = (on) => '<svg viewBox="0 0 16 16"><path d="M8 1.5 14 4v4.5c0 3-2.6 5.2-6 6-3.4-.8-6-3-6-6V4z" fill="' + (on ? '#6f8bb0' : 'none') + '" stroke="' + (on ? '#3f5677' : '#cfc5a6') + '" stroke-width="1.6"/></svg>';
   const shake = (el) => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
@@ -981,7 +992,7 @@
   // Test hook for automated checks in the browser.
   window.SSS = { S, C, tapHex, go, undo, clear, select, replay, togglePause, toDeploy, toEquip, beginBattle, retreat, startLevel };
 
-  Promise.all([1, 2, 3, 4, 5, 6].map((n) => fetch('levels/level-0' + n + '.json', { cache: 'no-cache' }).then((r) => r.json())))
+  Promise.all([1, 2, 3, 4, 5, 6, 7].map((n) => fetch('levels/level-0' + n + '.json', { cache: 'no-cache' }).then((r) => r.json())))
     .then((data) => {
       S.levelData = data;
       const q = new URLSearchParams(location.search);

@@ -418,9 +418,9 @@
     ctx.fill();
     // weapon
     const dir = enemy ? 1 : -1;
-    const len = u.weapon === 'pistol' ? r * 0.75 : u.weapon === 'shotgun' ? r * 1.05 : r * 1.3;
+    const len = u.weapon === 'pistol' ? r * 0.75 : u.weapon === 'shotgun' ? r * 1.05 : u.weapon === 'sniper' ? r * 1.75 : r * 1.3;
     ctx.strokeStyle = '#3a3a36';
-    ctx.lineWidth = Math.max(2, r * (u.weapon === 'shotgun' ? 0.32 : 0.2));
+    ctx.lineWidth = Math.max(u.weapon === 'sniper' ? 1.5 : 2, r * (u.weapon === 'shotgun' ? 0.32 : u.weapon === 'sniper' ? 0.14 : 0.2));
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x + r * 0.45, y);
@@ -541,7 +541,7 @@
   // aimed: the enemy this soldier would actually fire at, drawn filled in its colour.
   D.chanceTag = (ctx, view, x, y, hc, color, aimed) => {
     const s = view.size, h = Math.max(13, s * 0.36);
-    const text = Math.round(hc.chance * 100) + '%';
+    const text = Math.round(hc.chance * 100) + '%' + (hc.damage > 1 ? ' \u00d7' + hc.damage : '');
     ctx.save();
     ctx.font = '800 ' + Math.round(h * 0.68) + 'px system-ui, sans-serif';
     const shieldW = hc.cover ? h * 0.75 : 0;
@@ -711,6 +711,23 @@
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(255,255,255,.85)';
     ctx.stroke();
+    ctx.restore();
+  };
+
+  // A sniper's streak: a thin line from the muzzle as far as the bullet has got (reach 0-1),
+  // with a pale core, fading out over its life (k 0-1).
+  D.streak = (ctx, view, x1, y1, x2, y2, reach, k, color, alpha) => {
+    if (k <= 0 || k >= 1) return;
+    const s = view.size, xe = x1 + (x2 - x1) * reach, ye = y1 + (y2 - y1) * reach;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = alpha * (1 - k) * 0.9;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, s * 0.09);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(xe, ye); ctx.stroke();
+    ctx.strokeStyle = '#fff6d8';
+    ctx.lineWidth = Math.max(1, s * 0.03);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(xe, ye); ctx.stroke();
     ctx.restore();
   };
 

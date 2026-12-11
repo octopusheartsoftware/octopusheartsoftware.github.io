@@ -21,10 +21,26 @@
       name: 'Shotgun', noun: 'Breacher', bullets: 4, range: 3, long: 3, noHigh: true,
       byDistance: [null, [0.60, 0.70, 0.80], [0.40, 0.45, 0.50], [0.15, 0.20, 0.25]],
     },
+    // The sniper rifle (Sniper, Dec 11, 2026; review section 2): one 4-damage bullet, fired only on
+    // every second second of standing still (2, 4, 6... seconds still, counted across turns), more
+    // accurate the longer it has been still; reach 7 with no half-chance band (9 from a hill).
+    sniper: {
+      name: 'Sniper rifle', noun: 'Sniper', bullets: 1, damage: 4, range: 7, long: 7,
+      byStill: [[2, 0.5], [4, 0.8], [6, 0.9]], everyOther: true,
+    },
   };
-  R.WEAPON_ORDER = ['pistol', 'rifle', 'shotgun'];
+  R.WEAPON_ORDER = ['pistol', 'rifle', 'shotgun', 'sniper'];
+  // The chance of a sniper's shot after `still` seconds still (its next shot if it can't fire now).
+  const stillChance = (w, still) => {
+    const due = Math.max(2, still % 2 ? still + 1 : still);
+    let c = 0;
+    w.byStill.forEach(([s, ch]) => { if (due >= s) c = ch; });
+    return c;
+  };
+  // Does this weapon fire with the shooter this many seconds still?
+  R.firesAt = (weapon, still) => { const w = R.WEAPONS[weapon]; return !w.everyOther || (still >= 2 && still % 2 === 0); };
   // A weapon's best chance per bullet (settled, next hex for the shotgun), for scaling shading.
-  R.topChance = (weapon) => { const w = R.WEAPONS[weapon]; return w.byDistance ? w.byDistance[1][2] : w.chance[2]; };
+  R.topChance = (weapon) => { const w = R.WEAPONS[weapon]; return w.byDistance ? w.byDistance[1][2] : w.byStill ? w.byStill[w.byStill.length - 1][1] : w.chance[2]; };
   R.COVER = 0.4;          // target in cover: chance x 0.4
   R.LONG = 0.5;           // long range: chance x 0.5
   R.HIGH_RANGE = 2;       // high ground adds 2 hexes to both range bands
@@ -50,6 +66,7 @@
     4: [['rifle', 1], ['rifle', 1], ['rifle', 2], ['rifle', 2]],
     5: [['rifle', 3], ['rifle', 3], ['rifle', 3], ['rifle', 2]],
     6: [['rifle', 3], ['rifle', 3], ['rifle', 3], ['rifle', 3]],
+    7: [['rifle', 3], ['rifle', 3], ['rifle', 3], ['sniper', 2]],
   };
   R.maxHealth = (u) => 10 + 3 * (u.armor || 0);
   R.maxMoves = (u) => SECONDS - (u.armor || 0);
@@ -168,12 +185,13 @@
     const d = Hex.distance(a, b);
     if (d > w.long + bonus || !R.canSee(level, a, b)) return null;
     const state = R.stateOf(s);
-    let chance = w.byDistance ? w.byDistance[Math.max(1, d)][state] : w.chance[state];
+    let chance = w.byDistance ? w.byDistance[Math.max(1, d)][state] : w.byStill ? stillChance(w, s.still || 0) : w.chance[state];
     const cover = R.inCover(level, a, b);
     const long = d > w.range + bonus;
     if (cover) chance *= R.COVER;
     if (long) chance *= R.LONG;
-    return { chance, bullets: w.bullets, cover, long, state, distance: d };
+    // ready: fires this second (a sniper only on its firing seconds); damage per bullet that lands.
+    return { chance, bullets: w.bullets, cover, long, state, distance: d, damage: w.damage || 1, ready: R.firesAt(s.weapon, s.still || 0) };
   };
 
   // Who a unit shoots: best chance; then the most wounded; then the nearest; then the leftmost.
@@ -189,7 +207,9 @@
       if (!hc) return;
       const c = { t, hc };
       if (!best) { best = c; return; }
-      const easy = (x) => [-x.hc.chance, x.t.health, x.hc.distance, x.t.pos.c, x.t.pos.r];
+      // A big single bullet goes to the healthiest of equal targets, so it isn't wasted on the nearly dead.
+      const big = R.WEAPONS[s.weapon].damage > 1 ? -1 : 1;
+      const easy = (x) => [-x.hc.chance, big * x.t.health, x.hc.distance, x.t.pos.c, x.t.pos.r];
       const k = (x) => (s.aim === 'wounded' ? [x.t.health].concat(easy(x))
         : s.aim === 'near' ? [x.hc.distance].concat(easy(x)) : easy(x));
       const ka = k(c), kb = k(best);
@@ -591,13 +611,13 @@
       alive.forEach((s) => {
         const foes = alive.filter((x) => x.side !== s.side);
         const pick = R.pickTarget(level, s, foes);
-        if (!pick) return;
+        if (!pick || !pick.hc.ready) return;
         let hits = 0;
         for (let b = 0; b < pick.hc.bullets; b++) if (roll() < pick.hc.chance) hits++;
-        damage[pick.t.id] = (damage[pick.t.id] || 0) + hits;
+        damage[pick.t.id] = (damage[pick.t.id] || 0) + hits * pick.hc.damage;
         stats[s.id].fired += pick.hc.bullets;
         stats[s.id].hit += hits;
-        these.push({ from: s.id, to: pick.t.id, bullets: pick.hc.bullets, hits, chance: pick.hc.chance, cover: pick.hc.cover, long: pick.hc.long });
+        these.push({ from: s.id, to: pick.t.id, bullets: pick.hc.bullets, hits, damage: pick.hc.damage, chance: pick.hc.chance, cover: pick.hc.cover, long: pick.hc.long });
       });
 
       // 4. Damage lands together.

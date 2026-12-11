@@ -4,7 +4,7 @@
   const C = {};
 
   // Weapon prices (the pistol is free). The shotgun costs the same as the rifle (review, Dec 11, 2026).
-  C.PRICE = { pistol: 0, rifle: 50, shotgun: 50, armor: 40 };
+  C.PRICE = { pistol: 0, rifle: 50, shotgun: 50, sniper: 70, armor: 40 };
   C.START_BANK = 150;
   // Pay for each enemy taken down (Michael, Dec 10, 2026): 10 for a Recruit, 15 for a Trooper,
   // and 5 more per armor piece it wore. Paid however the level ends, on every play.
@@ -12,7 +12,7 @@
   C.KILL = { base: 10, rifle: 5, armor: 5 };
   C.killPay = (e) => C.KILL.base + (e.weapon && e.weapon !== 'pistol' ? C.KILL.rifle : 0) + (e.armor || 0) * C.KILL.armor;
   C.MAX_ARMOR = 3;
-  C.LEVELS = 6;
+  C.LEVELS = 7;
   C.SAVE_KEY = 'sss-save';
   C.VERSION = 1;
 
