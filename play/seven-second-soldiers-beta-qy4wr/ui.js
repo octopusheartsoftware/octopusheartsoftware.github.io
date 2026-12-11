@@ -32,6 +32,7 @@
     S.enemies = R.enemiesFor(S.level);
     S.squad = SQUAD.map((k, n) => R.makeUnit(Object.assign({ side: 'you', pos: { c: START[n][0], r: START[n][1] } }, kitOf(n), k)));
     S.phase = 'equip';
+    S.picking = null;
     S.result = null;
     S.run.level = S.level.id;
     saveRun();
@@ -83,7 +84,7 @@
     return true;
   };
 
-  const toDeploy = () => { if (S.phase !== 'equip') return; S.phase = 'deploy'; hideEnemy(); refreshPanels(); };
+  const toDeploy = () => { if (S.phase !== 'equip') return; S.picking = null; S.phase = 'deploy'; hideEnemy(); refreshPanels(); };
   const toEquip = () => { if (S.phase !== 'deploy') return; S.phase = 'equip'; refreshPanels(); };
   const beginBattle = () => {
     if (S.phase !== 'deploy') return;
@@ -101,11 +102,11 @@
     showResult();
     refreshPanels();
   };
-  let retreatArmed = 0;
+  let retreatArmed = -1e9; // far in the past, so a freshly opened page is never already armed
   const retreat = () => {
     if (S.phase !== 'battle' || S.play || S.over) return;
     if (performance.now() - retreatArmed > 3000) { retreatArmed = performance.now(); refreshPanels(); setTimeout(refreshPanels, 3100); return; }
-    retreatArmed = 0;
+    retreatArmed = -1e9;
     endLevel('retreat');
   };
 
@@ -507,6 +508,17 @@
       const occupied = new Set(liveSquad().concat(liveEnemies()).map((u) => Hex.key(u.pos)));
       D.threat(ctx, S.view, S.level, card, occupied);
     }
+    // The selected Breacher's reach, from where its orders end (or the second on the slider).
+    const selU = unitById(S.selected);
+    if (selU && up(selU) && selU.weapon === 'shotgun' && S.phase !== 'equip') {
+      const plan = S.plans[selU.id] || [];
+      const t = S.scrub > 0 ? S.scrub : R.SECONDS;
+      const from = R.posAt(selU, plan, t);
+      let still = 0, k = t;
+      while (k > 0 && Hex.same(R.posAt(selU, plan, k), R.posAt(selU, plan, k - 1))) { still++; k--; }
+      if (k === 0) still += selU.still;
+      D.reach(ctx, S.view, S.level, Object.assign({}, selU, { still }), from, selU.color);
+    }
     D.paths(ctx, S.view, liveSquad(), S.plans, S.selected, S.cut);
     const rushing = R.rusherTargets(S.level, liveEnemies(), liveSquad());
     if (S.scrub === 0) D.rushLines(ctx, S.view, liveEnemies(), liveSquad(), rushing);
@@ -708,6 +720,13 @@
   const GUNS = {
     pistol: '<svg viewBox="0 0 60 22"><path d="M22 7h16v5H31l-1 6h-5l1-6h-4z" fill="#3a3a36"/></svg>',
     rifle: '<svg viewBox="0 0 60 22"><path d="M4 9h40v4H30l-2 6h-5l1-6h-8l-4 5H5l3-5H4z" fill="#3a3a36"/><path d="M44 10h12v2H44z" fill="#3a3a36"/></svg>',
+    shotgun: '<svg viewBox="0 0 60 22"><path d="M5 11l9-3v8l-9 2z" fill="#6b4a2a"/><path d="M14 8h11v6H14z" fill="#3a3a36"/><path d="M25 8.5h26v3.5H25z" fill="#3a3a36"/><path d="M29 12h11v3.5H29z" fill="#6b4a2a"/></svg>',
+  };
+  // What each weapon does, in numbers the rules use: bullets x best chance, and reach in hexes.
+  const GUN_LINE = {
+    pistol: ['Pistol', '2 &times; 50%', 'reach 3'],
+    rifle: ['Rifle', '3 &times; 75% still', 'reach 5'],
+    shotgun: ['Shotgun', '4 &times; 80% close', 'reach 3'],
   };
   const PLATE = (on) => '<svg viewBox="0 0 16 16"><path d="M8 1.5 14 4v4.5c0 3-2.6 5.2-6 6-3.4-.8-6-3-6-6V4z" fill="' + (on ? '#6f8bb0' : 'none') + '" stroke="' + (on ? '#3f5677' : '#cfc5a6') + '" stroke-width="1.6"/></svg>';
   const shake = (el) => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
@@ -727,10 +746,10 @@
       const card = document.createElement('div');
       card.className = 'kit';
       card.style.setProperty('--c', look.color);
-      const rifle = k.weapon === 'rifle';
+      const bought = k.weapon !== 'pistol';
       let html = '<span class="nm"><svg class="badge" viewBox="0 0 16 16" width="13" height="13" fill="#fff" stroke="' + look.color + '" stroke-width="2.4">' + SHAPES[look.shape] + '</svg>&nbsp;' + R.unitName(k) + '</span>';
-      html += '<button class="slot weapon' + (rifle ? ' full' : '') + (!rifle && run.bank < C.PRICE.rifle ? ' cant' : '') + '" data-n="' + n + '" data-kind="rifle" title="' + (rifle ? 'Sell the rifle (+' + C.PRICE.rifle + ')' : 'Buy a rifle (' + C.PRICE.rifle + ')') + '">' +
-        (rifle ? GUNS.rifle : GUNS.pistol) + '<span class="price">' + (rifle ? '+' : '') + C.PRICE.rifle + '</span></button>';
+      html += '<button class="slot weapon' + (bought ? ' full' : '') + (S.picking === n ? ' open' : '') + '" data-n="' + n + '" data-kind="weapon" title="Choose a weapon">' +
+        GUNS[k.weapon] + (bought ? '<span class="price">+' + C.PRICE[k.weapon] + '</span>' : '<span class="price more">&#9662;</span>') + '</button>';
       html += '<span class="armors">';
       for (let j = 0; j < C.MAX_ARMOR; j++) {
         const on = j < k.armor, next = j === k.armor;
@@ -741,11 +760,38 @@
       card.innerHTML = html;
       kits.appendChild(card);
     });
+    // The weapon picker: one row per weapon, its numbers and its price, for the soldier tapped.
+    const pick = $('picker');
+    if (S.picking !== null && S.picking !== undefined) {
+      const n = S.picking, k = run.roster[n];
+      pick.innerHTML = R.WEAPON_ORDER.map((w) => {
+        const have = k.weapon === w, can = have || C.canSet(run, n, w);
+        const cost = C.PRICE[w] - C.PRICE[k.weapon];
+        const money = have ? '<span class="have">Carrying</span>' : cost > 0 ? '<span class="cost">&minus;' + cost + '</span>' : cost < 0 ? '<span class="back">+' + (-cost) + '</span>' : '<span class="even">swap</span>';
+        return '<button class="pk' + (have ? ' have' : '') + (can ? '' : ' cant') + '" data-w="' + w + '">' + GUNS[w] +
+          '<span class="pk-t"><span><b>' + GUN_LINE[w][0] + '</b> &rarr; ' + R.WEAPONS[w].noun + '</span><small>' + GUN_LINE[w][1] + ' &middot; ' + GUN_LINE[w][2] + '</small></span>' + money + '</button>';
+      }).join('');
+      pick.style.setProperty('--c', SQUAD[n].color);
+      pick.hidden = false;
+      pick.querySelectorAll('.pk').forEach((el) => el.addEventListener('click', () => {
+        const w = el.dataset.w;
+        if (w === k.weapon) { S.picking = null; refreshPanels(); return; }
+        const sells = C.PRICE[w] < C.PRICE[k.weapon];
+        if (!C.setWeapon(run, n, w)) { shake(el); Snd.play('no'); return; }
+        Snd.play(sells ? 'sell' : 'buy');
+        S.picking = null;
+        refitSquad();
+        saveRun();
+        refreshPanels();
+      }));
+    } else pick.hidden = true;
+
     kits.querySelectorAll('.slot').forEach((el) => el.addEventListener('click', () => {
       const n = +el.dataset.n, k = run.roster[n];
+      if (el.dataset.kind === 'weapon') { S.picking = S.picking === n ? null : n; Snd.play('tap'); refreshPanels(); return; }
+      S.picking = null;
       let ok;
-      if (el.dataset.kind === 'rifle') ok = k.weapon === 'rifle' ? C.sellRifle(run, n) : C.buyRifle(run, n);
-      else ok = +el.dataset.j < k.armor ? C.sellArmor(run, n) : C.buyArmor(run, n);
+      ok = +el.dataset.j < k.armor ? C.sellArmor(run, n) : C.buyArmor(run, n);
       if (!ok) { shake(el); Snd.play('no'); return; }
       Snd.play(el.classList.contains('full') ? 'sell' : 'buy');
       refitSquad();
@@ -869,7 +915,7 @@
   $('to-deploy').addEventListener('click', toDeploy);
   $('back').addEventListener('click', toEquip);
   $('retreat').addEventListener('click', retreat);
-  let restartArmed = 0;
+  let restartArmed = -1e9;
   $('restart').addEventListener('click', () => {
     if (performance.now() - restartArmed > 3000) {
       restartArmed = performance.now();

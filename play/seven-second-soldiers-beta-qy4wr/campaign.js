@@ -3,12 +3,14 @@
 (function (root) {
   const C = {};
 
-  C.PRICE = { rifle: 50, armor: 40 };
+  // Weapon prices (the pistol is free). The shotgun costs the same as the rifle (review, Dec 11, 2026).
+  C.PRICE = { pistol: 0, rifle: 50, shotgun: 50, armor: 40 };
   C.START_BANK = 150;
   // Pay for each enemy taken down (Michael, Dec 10, 2026): 10 for a Recruit, 15 for a Trooper,
   // and 5 more per armor piece it wore. Paid however the level ends, on every play.
+  // Any bought weapon (rifle, shotgun) counts like the rifle.
   C.KILL = { base: 10, rifle: 5, armor: 5 };
-  C.killPay = (e) => C.KILL.base + (e.weapon === 'rifle' || e.weapon === 'scattergun' ? C.KILL.rifle : 0) + (e.armor || 0) * C.KILL.armor;
+  C.killPay = (e) => C.KILL.base + (e.weapon && e.weapon !== 'pistol' ? C.KILL.rifle : 0) + (e.armor || 0) * C.KILL.armor;
   C.MAX_ARMOR = 3;
   C.LEVELS = 5;
   C.SAVE_KEY = 'sss-save';
@@ -23,22 +25,25 @@
   });
 
   // What a soldier's kit is worth (and what selling it all would give back: 100% in the test).
-  C.kitValue = (k) => (k.weapon === 'rifle' ? C.PRICE.rifle : 0) + k.armor * C.PRICE.armor;
+  C.kitValue = (k) => (C.PRICE[k.weapon] || 0) + k.armor * C.PRICE.armor;
   C.atRisk = (run) => run.roster.reduce((s, k) => s + C.kitValue(k), 0);
 
   // Buying and selling. Each returns true if it happened.
-  C.buyRifle = (run, i) => {
+  // Can soldier i switch to this weapon? The old one is sold first, so a swap only needs the difference.
+  C.canSet = (run, i, weapon) => C.PRICE[weapon] !== undefined && run.roster[i].weapon !== weapon &&
+    run.bank + C.PRICE[run.roster[i].weapon] >= C.PRICE[weapon];
+  // A shotgun aims at the nearest enemy by default; other weapons at the easiest shot.
+  C.setWeapon = (run, i, weapon) => {
+    if (!C.canSet(run, i, weapon)) return false;
     const k = run.roster[i];
-    if (k.weapon === 'rifle' || run.bank < C.PRICE.rifle) return false;
-    run.bank -= C.PRICE.rifle; k.weapon = 'rifle';
+    run.bank += C.PRICE[k.weapon] - C.PRICE[weapon];
+    if (weapon === 'shotgun' && (!k.aim || k.aim === 'easy')) k.aim = 'near';
+    else if (k.weapon === 'shotgun' && k.aim === 'near') k.aim = 'easy';
+    k.weapon = weapon;
     return true;
   };
-  C.sellRifle = (run, i) => {
-    const k = run.roster[i];
-    if (k.weapon !== 'rifle') return false;
-    run.bank += C.PRICE.rifle; k.weapon = 'pistol';
-    return true;
-  };
+  C.buyRifle = (run, i) => run.roster[i].weapon === 'pistol' && C.setWeapon(run, i, 'rifle');
+  C.sellRifle = (run, i) => run.roster[i].weapon === 'rifle' && C.setWeapon(run, i, 'pistol');
   C.buyArmor = (run, i) => {
     const k = run.roster[i];
     if (k.armor >= C.MAX_ARMOR || run.bank < C.PRICE.armor) return false;

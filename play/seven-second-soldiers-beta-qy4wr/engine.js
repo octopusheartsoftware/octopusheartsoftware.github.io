@@ -15,8 +15,16 @@
   R.WEAPONS = {
     pistol: { name: 'Pistol', noun: 'Recruit', bullets: 2, chance: [0.40, 0.45, 0.50], range: 3, long: 4 },
     rifle: { name: 'Assault rifle', noun: 'Trooper', bullets: 3, chance: [0.25, 0.50, 0.75], range: 5, long: 7 },
-    scattergun: { name: 'Scattergun', noun: 'Breacher', bullets: 4, chance: [0.50, 0.60, 0.70], range: 2, long: 2 },
+    // The shotgun (Breacher, Dec 11, 2026; review in docs/weapons-and-objectives-review.md): four
+    // pellets whose chance falls with distance instead of a range band, and no extra reach from a hill.
+    shotgun: {
+      name: 'Shotgun', noun: 'Breacher', bullets: 4, range: 3, long: 3, noHigh: true,
+      byDistance: [null, [0.60, 0.70, 0.80], [0.40, 0.45, 0.50], [0.15, 0.20, 0.25]],
+    },
   };
+  R.WEAPON_ORDER = ['pistol', 'rifle', 'shotgun'];
+  // A weapon's best chance per bullet (settled, next hex for the shotgun), for scaling shading.
+  R.topChance = (weapon) => { const w = R.WEAPONS[weapon]; return w.byDistance ? w.byDistance[1][2] : w.chance[2]; };
   R.COVER = 0.4;          // target in cover: chance x 0.4
   R.LONG = 0.5;           // long range: chance x 0.5
   R.HIGH_RANGE = 2;       // high ground adds 2 hexes to both range bands
@@ -147,11 +155,11 @@
   R.hitChance = (level, s, t, sPos, tPos) => {
     const a = sPos || s.pos, b = tPos || t.pos;
     const w = R.WEAPONS[s.weapon];
-    const bonus = high(level, a) ? R.HIGH_RANGE : 0;
+    const bonus = high(level, a) && !w.noHigh ? R.HIGH_RANGE : 0;
     const d = Hex.distance(a, b);
     if (d > w.long + bonus || !R.canSee(level, a, b)) return null;
     const state = R.stateOf(s);
-    let chance = w.chance[state];
+    let chance = w.byDistance ? w.byDistance[Math.max(1, d)][state] : w.chance[state];
     const cover = R.inCover(level, a, b);
     const long = d > w.range + bonus;
     if (cover) chance *= R.COVER;

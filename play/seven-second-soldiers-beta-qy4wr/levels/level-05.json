@@ -3,7 +3,7 @@
   "id": 5,
   "name": "The Depot",
   "biome": "yard",
-  "showsOff": "scattergun",
+  "showsOff": "shotgun",
   "rows": [
     "..^^^..",
     "../..#.",
@@ -41,16 +41,16 @@
         6,
         1
       ],
-      "weapon": "scattergun",
+      "weapon": "shotgun",
       "armor": 0,
       "habit": "rusher"
     },
     {
       "at": [
-        6,
-        2
+        5,
+        0
       ],
-      "weapon": "scattergun",
+      "weapon": "shotgun",
       "armor": 0,
       "habit": "rusher"
     }

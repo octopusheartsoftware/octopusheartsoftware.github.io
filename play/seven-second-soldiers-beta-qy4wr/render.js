@@ -337,9 +337,9 @@
     ctx.fill();
     // weapon
     const dir = enemy ? 1 : -1;
-    const len = u.weapon === 'pistol' ? r * 0.75 : u.weapon === 'scattergun' ? r * 1.05 : r * 1.3;
+    const len = u.weapon === 'pistol' ? r * 0.75 : u.weapon === 'shotgun' ? r * 1.05 : r * 1.3;
     ctx.strokeStyle = '#3a3a36';
-    ctx.lineWidth = Math.max(2, r * (u.weapon === 'scattergun' ? 0.32 : 0.2));
+    ctx.lineWidth = Math.max(2, r * (u.weapon === 'shotgun' ? 0.32 : 0.2));
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x + r * 0.45, y);
@@ -423,7 +423,7 @@
   // The real rules decide every shade, so it never shows more than the dice would give.
   D.threat = (ctx, view, level, e, occupied) => {
     const you = { side: 'you', still: 2, pos: e.pos };
-    const top = R.WEAPONS[e.weapon].chance[2];
+    const top = R.topChance(e.weapon);
     for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
       const h = { c, r };
       if (Hex.same(h, e.pos) || !R.standable(level, h)) continue;
@@ -434,6 +434,24 @@
       ctx.fillStyle = 'rgba(196,82,74,' + (0.04 + 0.3 * (hc.chance / top)).toFixed(3) + ')';
       ctx.fill();
       if (hc.cover && !occupied.has(Hex.key(h))) miniShield(ctx, p.x + view.size * 0.38, p.y - view.size * 0.34, view.size * 0.2, '#7f6338');
+    }
+  };
+
+  // A Breacher's reach: the hexes its shotgun can hit from where its orders end, shaded in its
+  // colour by the chance per pellet there (darker nearer). The rules decide every shade.
+  D.reach = (ctx, view, level, shooter, from, color) => {
+    const top = R.topChance(shooter.weapon);
+    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
+      const h = { c, r };
+      if (Hex.same(h, from) || !R.standable(level, h)) continue;
+      const hc = R.hitChance(level, shooter, { side: 'enemy', pos: h }, from, h);
+      if (!hc) continue;
+      const p = D.center(view, h);
+      hexPath(ctx, p.x, p.y, view.size * 0.92);
+      ctx.globalAlpha = 0.08 + 0.32 * (hc.chance / top);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
   };
 

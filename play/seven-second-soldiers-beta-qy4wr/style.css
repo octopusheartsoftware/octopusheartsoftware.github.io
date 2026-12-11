@@ -161,3 +161,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .card .aim { display: flex; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 700; color: #4e4738; background: #ece4cc; border-radius: 999px; padding: 2px 7px 2px 4px; }
 .card .aim svg { width: 12px; height: 12px; }
 .card.sel .aim { background: var(--c); color: #fff; }
+#picker { display: flex; flex-direction: column; gap: 4px; background: #fffdf6; border: 2px solid var(--c); border-radius: 14px; padding: 5px; box-shadow: 0 4px 14px rgba(60, 45, 20, .18); }
+#picker[hidden] { display: none; }
+#picker .pk { display: flex; align-items: center; gap: 8px; border: none; background: #f8f4e7; border-radius: 10px; padding: 5px 10px 5px 6px; text-align: left; }
+#picker .pk.have { background: #ece4cc; }
+#picker .pk.cant { opacity: .45; }
+#picker .pk svg { width: 56px; height: 21px; flex: none; }
+#picker .pk-t { flex: 1; font-size: 13.5px; line-height: 1.2; display: flex; flex-direction: column; }
+#picker .pk-t small { font-size: 11.5px; color: #6b634f; }
+#picker .cost { color: #b2463f; font-weight: 800; }
+#picker .back { color: #3e7d32; font-weight: 800; }
+#picker .have, #picker .even { color: #8a8270; font-weight: 700; font-size: 12px; }
+.slot.weapon.open { border-color: var(--c); border-style: solid; }
+.slot .price.more { color: #8a8270; font-size: 11px; }
