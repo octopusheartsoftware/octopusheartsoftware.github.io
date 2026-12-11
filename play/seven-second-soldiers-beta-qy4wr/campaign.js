@@ -12,7 +12,7 @@
   C.KILL = { base: 10, rifle: 5, armor: 5 };
   C.killPay = (e) => C.KILL.base + (e.weapon && e.weapon !== 'pistol' ? C.KILL.rifle : 0) + (e.armor || 0) * C.KILL.armor;
   C.MAX_ARMOR = 3;
-  C.LEVELS = 5;
+  C.LEVELS = 6;
   C.SAVE_KEY = 'sss-save';
   C.VERSION = 1;
 
@@ -75,7 +75,8 @@
     return n;
   };
 
-  // The end of a level. how: 'won', 'lost' or 'retreat'. squad: the soldiers in roster order,
+  // The end of a level. how: 'won', 'lost', 'flag' (the enemy filled a flag; survivors come home)
+  // or 'retreat'. squad: the soldiers in roster order,
   // with health and pos. deploy: the start hexes (for a retreat). enemies: to pay for those down.
   // Changes the run and returns what happened:
   // {how, earned, base, bonus, kills, killPay, first, rows: [{i, home, kit, lost}]}.

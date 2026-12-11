@@ -30,6 +30,7 @@
     S.index = i;
     S.level = R.loadLevel(S.levelData[i]);
     S.enemies = R.enemiesFor(S.level);
+    S.flags = R.flagsFor(S.level);
     S.squad = SQUAD.map((k, n) => R.makeUnit(Object.assign({ side: 'you', pos: { c: START[n][0], r: START[n][1] } }, kitOf(n), k)));
     S.phase = 'equip';
     S.picking = null;
@@ -51,7 +52,8 @@
     S.cut.clear();
     hideEnemy();
     $('result').hidden = true;
-    $('level-name').innerHTML = (i + 1) + ' &middot; ' + S.level.name;
+    $('level-name').innerHTML = (i + 1) + ' &middot; ' + S.level.name + '<small id="flag-line"></small>';
+    setFlagLine();
     resize();
     refreshPanels();
   };
@@ -60,14 +62,22 @@
   // After buying or selling, the soldiers on the map wear their new kit.
   const refitSquad = () => S.squad.forEach((u, n) => { Object.assign(u, kitOf(n)); u.health = R.maxHealth(u); });
   const saveRun = () => { if (!S.unlockAll) C.save(localStorage, S.run); };
-  const maxIndex = () => (S.unlockAll ? 4 : C.unlocked(S.run) - 1);
+  const maxIndex = () => (S.unlockAll ? S.levelData.length - 1 : C.unlocked(S.run) - 1);
+  // "Flag 4/14" under the level's name, on levels with an enemy flag.
+  const setFlagLine = (scores) => {
+    const el = $('flag-line');
+    if (!el) return;
+    if (!S.flags || !S.flags.length) { el.textContent = ''; return; }
+    el.textContent = S.flags.map((f, i) => 'Flag ' + (scores ? scores[i] : f.score) + '/' + f.need).join(' · ');
+  };
   const isDeploy = (h) => S.level.deploy.some((d) => Hex.same(d, h));
 
   // The level as it stands, kept on the device after every turn so closing the page loses nothing.
   const snapshot = () => ({
     id: S.level.id, turn: S.turn,
     squad: S.squad.map((u) => ({ pos: u.pos, health: u.health, still: u.still })),
-    enemies: S.enemies.map((u) => ({ pos: u.pos, health: u.health, still: u.still })),
+    enemies: S.enemies.map((u) => ({ pos: u.pos, health: u.health, still: u.still, habit: u.habit, promoted: !!u.promoted })),
+    flags: S.flags.map((f) => f.score),
   });
   const resumeLevel = () => {
     const L = S.run.inLevel;
@@ -75,7 +85,11 @@
     if (i < 0) { S.run.inLevel = null; return false; }
     startLevel(i);
     L.squad.forEach((x, n) => Object.assign(S.squad[n], { pos: x.pos, health: x.health, still: x.still }));
-    L.enemies.forEach((x, n) => Object.assign(S.enemies[n], { pos: x.pos, health: x.health, still: x.still }));
+    L.enemies.forEach((x, n) => {
+      Object.assign(S.enemies[n], { pos: x.pos, health: x.health, still: x.still });
+      if (x.habit) { S.enemies[n].habit = x.habit; S.enemies[n].promoted = !!x.promoted; }
+    });
+    (L.flags || []).forEach((score, n) => { if (S.flags[n]) S.flags[n].score = score; });
     S.turn = L.turn;
     S.phase = 'battle';
     const first = liveSquad()[0];
@@ -237,7 +251,7 @@
         if (mine[i]) merged.push(mine[i]);
         if (theirs[i]) merged.push(theirs[i]);
       }
-      const dur = MOVE + merged.length * SHOT_GAP + END;
+      const dur = res.flagAt && t > res.flagAt ? 0.05 : MOVE + merged.length * SHOT_GAP + END;
       sched.push({ start: clock, dur });
       merged.forEach((s, i) => {
         const fire = clock + MOVE + i * SHOT_GAP;
@@ -274,10 +288,10 @@
     if (S.phase !== 'battle') return;
     if (S.play) { togglePause(); return; }
     if (S.over) return;
-    const enemyPlans = R.enemyPlans(S.level, liveEnemies(), liveSquad());
+    const enemyPlans = R.enemyPlans(S.level, liveEnemies(), liveSquad(), S.flags);
     const cast = liveSquad().concat(liveEnemies());
     const seed = Math.floor(Math.random() * 1e9);
-    const res = R.playTurn(S.level, cast, Object.assign({}, enemyPlans, S.plans), seed);
+    const res = R.playTurn(S.level, cast, Object.assign({}, enemyPlans, S.plans), seed, S.flags);
     res.seed = seed;
     S.turn++;
     Snd.play('go');
@@ -312,7 +326,8 @@
         const next = liveSquad()[0];
         if (next) S.selected = next.id;
       }
-      const out = R.outcome(S.squad.concat(S.enemies));
+      R.promoteTactician(S.enemies, S.flags); // so the new Tactician wears its flag while you plan
+      const out = R.outcome(S.squad.concat(S.enemies), S.flags);
       if (out) { endLevel(out); return; }
       S.run.inLevel = snapshot();
       saveRun();
@@ -359,6 +374,11 @@
     const castIds = Object.keys(res.frames[0]);
 
     D.trails(ctx, S.view, res.frames.slice(0, Math.min(8, sec + 1)), S.squad.concat(S.enemies));
+    if (res.flagScores) {
+      const scores = res.flagScores[r >= slot.start + slot.dur * 0.9 ? sec : sec - 1];
+      D.flags(ctx, S.view, S.flags, scores);
+      setFlagLine(scores);
+    }
 
     // Anyone already down before this turn stays as a helmet.
     S.squad.concat(S.enemies).forEach((u) => {
@@ -517,6 +537,12 @@
     if (S.phase !== 'battle') D.deployHexes(ctx, S.view, S.level, S.phase === 'deploy');
 
     if (S.play) { drawPlayback(w, now); return; }
+    D.flags(ctx, S.view, S.flags);
+    // The Tactician's route to the flag this turn (like a patrol loop: where it heads, not when).
+    if (S.flags.length && !S.over && S.scrub === 0) {
+      const ep = R.enemyPlans(S.level, liveEnemies(), liveSquad(), S.flags);
+      liveEnemies().filter((e) => e.habit === 'tactician').forEach((e) => D.route(ctx, S.view, e.pos, ep[e.id]));
+    }
 
     D.trails(ctx, S.view, S.trails, S.squad.concat(S.enemies));
     const sel = unitById(S.selected);
@@ -649,6 +675,7 @@
   };
 
   const refreshPanels = () => {
+    if (!S.play) setFlagLine();
     const squad = $('squad');
     squad.innerHTML = '';
     S.squad.forEach((u) => {
@@ -821,6 +848,7 @@
   const HABITS = {
     sentry: { name: 'Sentry', path: '<path d="M12 4v16M8 8h8M5 13c0 4 3 7 7 7s7-3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' },
     patroller: { name: 'Patroller', path: '<path d="M18 9a7 7 0 1 0 1 6M19 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' },
+    tactician: { name: 'Tactician', path: '<path d="M7 21V3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M7 3l11 4-11 4z" fill="currentColor"/>' },
     rusher: { name: 'Rusher', path: '<path d="M7 5l5 5 5-5M7 12l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' },
   };
 
@@ -832,7 +860,7 @@
     for (let i = 0; i < max; i++) pips += '<span class="pip' + (i >= e.health ? ' gone' : i >= max - armorHp ? ' armor' : '') + '"></span>';
     const el = $('enemy-card');
     el.innerHTML = '<span class="name">' + R.unitName(e) + '</span>' +
-      '<span class="habit"><svg viewBox="0 0 24 24">' + hb.path + '</svg>' + hb.name + '</span>' +
+      '<span class="habit"><svg viewBox="0 0 24 24">' + hb.path + '</svg>' + hb.name + (e.promoted ? ' (took over)' : '') + '</span>' +
       '<span class="pips">' + pips + '</span>' + hitLine(e.id) +
       '<span class="worth" title="Pay for taking it down">+' + C.killPay(e) + '</span>';
     el.hidden = false;
@@ -842,7 +870,8 @@
   const showResult = () => {
     const box = $('result'), res = S.result, how = S.over;
     box.className = how;
-    $('result-title').textContent = how === 'won' ? 'Level cleared' : how === 'retreat' ? 'Retreated' : 'Squad lost';
+    const flagTaken = how === 'flag';
+    $('result-title').textContent = how === 'won' ? 'Level cleared' : how === 'retreat' ? 'Retreated' : flagTaken ? 'Flag taken' : 'Squad lost';
     $('result-line').textContent = S.turn + (S.turn === 1 ? ' turn' : ' turns');
     let rows = '';
     if (res) {
@@ -857,7 +886,7 @@
     }
     $('result-rows').innerHTML = rows;
     $('watch').hidden = !S.last;
-    $('onward').hidden = how !== 'won' || S.index >= 4;
+    $('onward').hidden = how !== 'won' || S.index >= S.levelData.length - 1;
     box.hidden = false;
   };
 
@@ -952,7 +981,7 @@
   // Test hook for automated checks in the browser.
   window.SSS = { S, C, tapHex, go, undo, clear, select, replay, togglePause, toDeploy, toEquip, beginBattle, retreat, startLevel };
 
-  Promise.all([1, 2, 3, 4, 5].map((n) => fetch('levels/level-0' + n + '.json', { cache: 'no-cache' }).then((r) => r.json())))
+  Promise.all([1, 2, 3, 4, 5, 6].map((n) => fetch('levels/level-0' + n + '.json', { cache: 'no-cache' }).then((r) => r.json())))
     .then((data) => {
       S.levelData = data;
       const q = new URLSearchParams(location.search);
@@ -962,7 +991,7 @@
       if (S.unlockAll) S.run.bank = 1000;
       if (!(S.run.inLevel && resumeLevel())) {
         const want = parseInt(q.get('level'), 10);
-        const i = want >= 1 && want <= 5 ? want - 1 : (S.run.level || 1) - 1;
+        const i = want >= 1 && want <= data.length ? want - 1 : (S.run.level || 1) - 1;
         startLevel(Math.min(i, maxIndex()));
       }
       requestAnimationFrame(frame);

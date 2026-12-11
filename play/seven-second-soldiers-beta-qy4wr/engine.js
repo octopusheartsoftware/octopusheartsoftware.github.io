@@ -49,6 +49,7 @@
     3: [['rifle', 1], ['rifle', 1], ['rifle', 1], ['rifle', 2]],
     4: [['rifle', 1], ['rifle', 1], ['rifle', 2], ['rifle', 2]],
     5: [['rifle', 3], ['rifle', 3], ['rifle', 3], ['rifle', 2]],
+    6: [['rifle', 3], ['rifle', 3], ['rifle', 3], ['rifle', 3]],
   };
   R.maxHealth = (u) => 10 + 3 * (u.armor || 0);
   R.maxMoves = (u) => SECONDS - (u.armor || 0);
@@ -87,6 +88,14 @@
   };
 
   R.ground = (level, h) => level.hexes[h.c + ',' + h.r] || null;
+
+  // ---------- Enemy flags (Dec 11, 2026; review section 5) ----------
+  // A level may have an enemy flag: {"type": "enemyFlag", "at": [c, r], "need": 14}. Every second
+  // an enemy stands on it at the end of the second, the flag fills by one; when it is full the
+  // level is lost that second. Each game keeps its own copy of the flags' scores.
+  R.flagsFor = (level) => level.objectives.filter((o) => o.type === 'enemyFlag')
+    .map((o) => ({ c: o.at[0], r: o.at[1], need: o.need || 14, score: 0 }));
+  R.flagFull = (flags) => (flags || []).some((f) => f.score >= f.need);
 
   // Can anyone stand here at all? (Not off the map, not inside a building or a cover object.)
   R.standable = (level, h) => {
@@ -205,7 +214,7 @@
 
   R.enemiesFor = (level) => level.enemies.map((e, i) => R.makeUnit({
     id: 'e' + (i + 1), side: 'enemy', pos: { c: e.at[0], r: e.at[1] },
-    weapon: e.weapon, armor: e.armor, habit: e.habit, loop: e.loop,
+    weapon: e.weapon, armor: e.armor, habit: e.habit, loop: e.loop, aim: e.aim,
   }));
 
   // ---------- Plans ----------
@@ -398,8 +407,48 @@
     return best.plan;
   };
 
-  R.enemyPlans = (level, enemies, squad) => {
+  // If the level's Tactician has fallen and a flag is still open, the living enemy nearest the flag
+  // takes over (marked as promoted so its icon can say so). Without this one kill turns a flag
+  // level back into a level about waiting.
+  R.promoteTactician = (enemies, flags) => {
+    const open = (flags || []).filter((f) => f.score < f.need);
+    const alive = enemies.filter((e) => e.health > 0);
+    if (!open.length || !alive.length || alive.some((e) => e.habit === 'tactician')) return null;
+    const near = (e) => Math.min(...open.map((f) => Hex.distance(e.pos, f)));
+    const pick = alive.slice().sort((a, b) => near(a) - near(b) || a.id.localeCompare(b.id))[0];
+    pick.habit = 'tactician';
+    pick.promoted = true;
+    return pick;
+  };
+
+  // A Tactician heads, flat out, for the nearest flag not yet full and stops on it. If one of your
+  // soldiers stands on the flag it stops beside them instead and fights. With no flag left it is a
+  // rusher. Returns {id: goal hex or null if it should stay where it is}.
+  R.tacticianGoals = (level, enemies, squad, flags) => {
+    const out = {};
+    const open = (flags || []).filter((f) => f.score < f.need);
+    const you = (squad || []).filter((u) => u.health > 0);
+    const alive = enemies.filter((e) => e.health > 0);
+    const taken = new Set(alive.concat(you).map((u) => Hex.key(u.pos)));
+    alive.filter((e) => e.habit === 'tactician').forEach((e) => {
+      if (!open.length) return;
+      const f = open.slice().sort((a, b) => Hex.distance(e.pos, a) - Hex.distance(e.pos, b))[0];
+      const flag = { c: f.c, r: f.r };
+      if (Hex.same(e.pos, flag)) { out[e.id] = null; return; }
+      const holder = you.find((u) => Hex.same(u.pos, flag)) || alive.find((x) => x !== e && Hex.same(x.pos, flag));
+      if (!holder) { out[e.id] = flag; return; }
+      if (Hex.isNeighbor(e.pos, flag)) { out[e.id] = null; return; }
+      const spot = Hex.neighbors(flag).filter((h) => R.standable(level, h) && !taken.has(Hex.key(h)))
+        .sort((a, b) => Hex.distance(e.pos, a) - Hex.distance(e.pos, b) || a.c - b.c || a.r - b.r)[0];
+      out[e.id] = spot || flag;
+    });
+    return out;
+  };
+
+  R.enemyPlans = (level, enemies, squad, flags) => {
     const plans = {};
+    R.promoteTactician(enemies, flags);
+    const open = (flags || []).some((f) => f.score < f.need);
     const alive = enemies.filter((e) => e.health > 0);
     alive.forEach((e) => { plans[e.id] = []; });
     alive.forEach((e) => {
@@ -413,7 +462,14 @@
         plans[e.id] = tried.plan;
       }
     });
-    const targets = R.rusherTargets(level, alive, squad);
+    const goals = R.tacticianGoals(level, alive, squad, flags);
+    alive.forEach((e) => {
+      if (!goals[e.id]) return;
+      plans[e.id] = runToward(level, alive, plans, e.id, goals[e.id], squad || []);
+    });
+    // A Tactician with no flag left to take behaves like a rusher.
+    const asRushers = alive.map((e) => (e.habit === 'tactician' && !open ? Object.assign({}, e, { habit: 'rusher' }) : e));
+    const targets = R.rusherTargets(level, asRushers, squad);
     alive.forEach((e) => {
       const tg = targets[e.id];
       if (!tg || !tg.goal) return;
@@ -488,7 +544,9 @@
   //   events:       [{t, id, kind: 'blocked' | 'fell', toward}]
   //   stats:        {id: {fired, hit}}
   // Units are changed in place to where (and how) they end up.
-  R.playTurn = (level, units, plans, seed) => {
+  //   flagAt:       the second a flag filled (the level is lost then; later seconds are empty)
+  //   flagScores[0..7]: each flag's score at the end of that second (only with flags)
+  R.playTurn = (level, units, plans, seed, flags) => {
     const roll = R.dice(seed === undefined ? 1 : seed);
     const cast = units.filter((u) => u.health > 0);
     cast.forEach((u) => { u.stopped = false; if (u.still === undefined) u.still = 2; });
@@ -504,8 +562,11 @@
     cast.forEach((u) => { stats[u.id] = { fired: 0, hit: 0 }; });
     const startPos = {};
     cast.forEach((u) => { startPos[u.id] = u.pos; });
+    const flagScores = flags && flags.length ? [flags.map((f) => f.score)] : null;
+    let flagAt = null;
 
     for (let t = 1; t <= SECONDS; t++) {
+      if (flagAt) { shots.push([]); frames.push(snap()); flagScores.push(flags.map((f) => f.score)); continue; }
       // 1. Move.
       const wants = {};
       cast.forEach((u) => {
@@ -548,13 +609,27 @@
       });
       shots.push(these);
       frames.push(snap());
+
+      // 6. Flags: an enemy still standing on a flag scores it a second.
+      if (flagScores) {
+        flags.forEach((f, i) => {
+          if (f.score >= f.need) return;
+          const on = cast.find((u) => u.side === 'enemy' && u.health > 0 && u.pos.c === f.c && u.pos.r === f.r);
+          if (!on) return;
+          f.score++;
+          if (f.score >= f.need) { flagAt = t; events.push({ t, id: on.id, kind: 'flag', flag: i }); }
+        });
+        flagScores.push(flags.map((f) => f.score));
+      }
     }
     cast.forEach((u) => { u.stopped = false; });
-    return { frames, shots, events, stats };
+    return { frames, shots, events, stats, flagAt, flagScores };
   };
 
   // Is the level over? 'won' when every enemy is down, 'lost' when every soldier is down, else null.
-  R.outcome = (units) => {
+  // With flags, a full flag loses the level: 'flag' (your survivors walk off with their gear).
+  R.outcome = (units, flags) => {
+    if (R.flagFull(flags)) return 'flag';
     const you = units.some((u) => u.side === 'you' && u.health > 0);
     const them = units.some((u) => u.side === 'enemy' && u.health > 0);
     if (!them && you) return 'won';

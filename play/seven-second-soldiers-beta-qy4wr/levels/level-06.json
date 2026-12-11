@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "id": 6,
+  "name": "The Relay",
+  "biome": "yard",
+  "showsOff": null,
+  "rows": [
+    "....#..",
+    ".^..#..",
+    ".......",
+    "..###c.",
+    ".c.....",
+    ".....c.",
+    ".#.c...",
+    ".#...#.",
+    "...c...",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        2,
+        0
+      ],
+      "weapon": "rifle",
+      "armor": 2,
+      "habit": "tactician"
+    },
+    {
+      "at": [
+        1,
+        1
+      ],
+      "weapon": "rifle",
+      "armor": 2,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        6,
+        2
+      ],
+      "weapon": "rifle",
+      "armor": 1,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        2,
+        5
+      ],
+      "weapon": "rifle",
+      "armor": 1,
+      "habit": "patroller",
+      "loop": [
+        [
+          2,
+          5
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 240,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 60,
+      "once": true
+    },
+    {
+      "type": "enemyFlag",
+      "at": [
+        5,
+        1
+      ],
+      "need": 14
+    }
+  ]
+}

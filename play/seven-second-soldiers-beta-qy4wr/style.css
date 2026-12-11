@@ -95,7 +95,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 #result-title { font-size: 24px; font-weight: 800; }
 #result.won #result-title { color: #3f8f4a; }
-#result.lost #result-title { color: #b2463f; }
+#result.lost #result-title, #result.flag #result-title { color: #b2463f; }
 #result-line { margin: 6px 0 14px; color: #6b634f; font-size: 14px; display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
 #result .btns { display: flex; gap: 8px; }
 #result .act.wide { width: auto; flex: 1; font-weight: 700; font-size: 15px; }

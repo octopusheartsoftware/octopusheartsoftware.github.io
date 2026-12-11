@@ -165,6 +165,78 @@
     });
   };
 
+  // Enemy flags: a red pennant on a pole, with a ring round the hex that fills as the enemy scores
+  // (score of need) and the count beside it. A full flag glows.
+  D.flags = (ctx, view, flags, scores) => {
+    (flags || []).forEach((f, i) => {
+      const score = scores ? scores[i] : f.score;
+      const p = D.center(view, f), s = view.size, k = Math.min(1, score / f.need);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, s * 0.78, 0, Math.PI * 2);
+      ctx.fillStyle = k >= 1 ? 'rgba(196,82,74,.35)' : 'rgba(196,82,74,.1)';
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, s * 0.1);
+      ctx.strokeStyle = 'rgba(196,82,74,.22)';
+      ctx.stroke();
+      if (k > 0) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s * 0.78, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2);
+        ctx.strokeStyle = ENEMY;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+      // the pole and pennant, set to the side so a soldier on the hex doesn't hide it
+      const px = p.x + s * 0.42, top = p.y - s * 0.72, foot = p.y + s * 0.05;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#5a4a3a';
+      ctx.lineWidth = Math.max(1.5, s * 0.06);
+      ctx.beginPath(); ctx.moveTo(px, foot); ctx.lineTo(px, top); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px, top); ctx.lineTo(px + s * 0.42, top + s * 0.14); ctx.lineTo(px, top + s * 0.3);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY;
+      ctx.fill();
+      // the count
+      ctx.font = '700 ' + Math.round(s * 0.34) + 'px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = score + '/' + f.need, tx = p.x, ty = p.y + s * 0.98;
+      const tw = ctx.measureText(label).width + s * 0.24;
+      ctx.fillStyle = '#fffaf0';
+      ctx.strokeStyle = ENEMY;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(tx - tw / 2, ty - s * 0.22, tw, s * 0.44, s * 0.2); else ctx.rect(tx - tw / 2, ty - s * 0.22, tw, s * 0.44);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = ENEMY;
+      ctx.fillText(label, tx, ty + 0.5);
+      ctx.restore();
+    });
+  };
+
+  // A Tactician's route to the flag this turn: a dotted line with an arrowhead where it stops.
+  D.route = (ctx, view, from, plan) => {
+    if (!plan || !plan.length) return;
+    const pts = [from].concat(plan).map((h) => D.center(view, h));
+    ctx.save();
+    ctx.strokeStyle = 'rgba(196,82,74,.6)';
+    ctx.lineWidth = Math.max(1.5, view.size * 0.07);
+    ctx.setLineDash([view.size * 0.12, view.size * 0.16]);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const q = pts[pts.length - 1], p = pts[pts.length - 2], a = Math.atan2(q.y - p.y, q.x - p.x), k = view.size * 0.26;
+    ctx.fillStyle = 'rgba(196,82,74,.8)';
+    ctx.beginPath();
+    ctx.moveTo(q.x + Math.cos(a) * k * 0.3, q.y + Math.sin(a) * k * 0.3);
+    ctx.lineTo(q.x + Math.cos(a + 2.5) * k, q.y + Math.sin(a + 2.5) * k);
+    ctx.lineTo(q.x + Math.cos(a - 2.5) * k, q.y + Math.sin(a - 2.5) * k);
+    ctx.fill();
+    ctx.restore();
+  };
+
   // Where each unit went last turn, as faint dashes.
   D.trails = (ctx, view, frames, units) => {
     if (!frames) return;
@@ -304,6 +376,15 @@
       ctx.moveTo(x - k * 0.5, y - k * 0.45); ctx.lineTo(x + k * 0.5, y - k * 0.45);
       ctx.moveTo(x - k, y + k * 0.1); ctx.quadraticCurveTo(x - k * 0.8, y + k, x, y + k);
       ctx.quadraticCurveTo(x + k * 0.8, y + k, x + k, y + k * 0.1);
+    } else if (habit === 'tactician') {
+      // a little flag on a pole
+      ctx.moveTo(x - k * 0.55, y + k); ctx.lineTo(x - k * 0.55, y - k);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - k * 0.55, y - k); ctx.lineTo(x + k * 0.8, y - k * 0.55); ctx.lineTo(x - k * 0.55, y - k * 0.05);
+      ctx.closePath();
+      ctx.fillStyle = ENEMY;
+      ctx.fill();
     } else if (habit === 'patroller') {
       ctx.arc(x, y, k * 0.85, -0.3, Math.PI * 1.55);
       ctx.moveTo(x + k * 0.85 * Math.cos(-0.3) - k * 0.4, y + k * 0.85 * Math.sin(-0.3) - k * 0.1);
