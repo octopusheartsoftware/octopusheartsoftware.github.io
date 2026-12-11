@@ -1011,7 +1011,8 @@
     const box = $('result'), res = S.result, how = S.over;
     box.className = how;
     const flagTaken = how === 'flag';
-    $('result-title').textContent = how === 'won' ? 'Level cleared' : how === 'retreat' ? 'Retreated' : flagTaken ? 'Flag taken' : 'Squad lost';
+    const fell = how === 'won' && !liveSquad().length;
+    $('result-title').textContent = how === 'won' ? (fell ? 'Cleared, but the squad fell' : 'Level cleared') : how === 'retreat' ? 'Retreated' : flagTaken ? 'Flag taken' : 'Squad lost';
     $('result-line').textContent = S.turn + (S.turn === 1 ? ' turn' : ' turns');
     let rows = '';
     if (res) {

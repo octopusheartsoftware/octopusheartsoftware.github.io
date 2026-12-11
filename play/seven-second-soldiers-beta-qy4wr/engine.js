@@ -697,13 +697,15 @@
     return { frames, shots, events, stats, flagAt, flagScores, flagTaken };
   };
 
-  // Is the level over? 'won' when every enemy is down, 'lost' when every soldier is down, else null.
+  // Is the level over? 'won' when every enemy is down (even if your last soldiers fell in the same
+  // second: the enemy is gone, so it counts as cleared; Michael, Dec 11, 2026), 'lost' when every
+  // soldier is down and an enemy still stands, else null.
   // With flags, a full flag loses the level: 'flag' (your survivors walk off with their gear).
   R.outcome = (units, flags) => {
     if (R.flagFull(flags)) return 'flag';
     const you = units.some((u) => u.side === 'you' && u.health > 0);
     const them = units.some((u) => u.side === 'enemy' && u.health > 0);
-    if (!them && you) return 'won';
+    if (!them) return 'won';
     if (!you) return 'lost';
     return null;
   };
