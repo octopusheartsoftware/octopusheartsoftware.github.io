@@ -1,34 +1,62 @@
 // Drawing the map, soldiers, paths and playback. All game rules live in engine.js.
 (function () {
-  const Hex = window.Hex, R = window.Rules;
+  const Hex = window.Hex, R = window.Rules, Clay = window.Clay;
   const ENEMY = '#c4524a';
   const D = {};
+  // The map is seen from a little above and in front (55 degrees, like the filmed clay pieces):
+  // the ground is squashed to K of its height and things standing up rise by C of theirs.
+  const K = Clay.K, CC = Clay.C;
+  D.K = K;
+  D.C = CC;
 
-  // Size the map to fit the canvas. Returns a view {size, ox, oy}.
+  // Size the map to fit the canvas, with room above the top row for soldiers and buildings.
+  // Returns a view {size, ox, oy, level}.
+  const TOP = 1.55, BOT = K + 0.75;
   D.layout = (level, w, h) => {
-    const pad = 8;
-    const size = Math.min((w - 2 * pad) / (Hex.SQRT3 * (level.w + 0.5)), (h - 2 * pad) / (1.5 * (level.h - 1) + 2));
-    const mapW = Hex.SQRT3 * size * (level.w + 0.5), mapH = size * (1.5 * (level.h - 1) + 2);
-    return { size, ox: (w - mapW) / 2 + Hex.SQRT3 * size / 2, oy: (h - mapH) / 2 + size };
+    const pad = 8, rows = 1.5 * (level.h - 1) * K + TOP + BOT;
+    const size = Math.min((w - 2 * pad) / (Hex.SQRT3 * (level.w + 0.5)), (h - 2 * pad) / rows);
+    const mapW = Hex.SQRT3 * size * (level.w + 0.5), mapH = size * rows;
+    return { size, level, ox: (w - mapW) / 2 + Hex.SQRT3 * size / 2, oy: (h - mapH) / 2 + TOP * size };
   };
 
-  D.center = (view, h) => {
+  // Where a hex's centre is on the ground, ignoring how high its ground stands.
+  D.groundAt = (view, h) => {
     const p = Hex.toPixel(h, view.size);
-    return { x: view.ox + p.x, y: view.oy + p.y };
+    return { x: view.ox + p.x, y: view.oy + p.y * K };
   };
+  // Where a soldier standing on a hex has its feet (on a hill or ramp that's higher up).
+  D.center = (view, h) => {
+    const p = D.groundAt(view, h);
+    p.y -= Clay.lift(view.level, h) * CC * view.size;
+    return p;
+  };
+  // Depth for drawing back to front: rows further down the screen are nearer.
+  D.depth = (h) => 1.5 * h.r;
 
+  // The hex under a point: the nearest one whose (squashed, raised) outline contains it.
   D.hexAt = (view, level, x, y) => {
-    const h = Hex.fromPixel(x - view.ox, y - view.oy, view.size);
-    if (h.c < 0 || h.r < 0 || h.c >= level.w || h.r >= level.h) return null;
-    return h;
+    let best = null;
+    const half = Hex.SQRT3 / 2 * view.size;
+    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
+      const h = { c, r }, p = D.center(view, h);
+      const dx = Math.abs(x - p.x), dy = Math.abs(y - p.y) / K;
+      if (dx <= half && dy <= view.size - dx / Hex.SQRT3) best = h;
+    }
+    return best;
   };
 
   const hexPath = (ctx, x, y, size) => {
     const cs = Hex.corners(size);
     ctx.beginPath();
-    cs.forEach((p, i) => (i ? ctx.lineTo(x + p.x, y + p.y) : ctx.moveTo(x + p.x, y + p.y)));
+    cs.forEach((p, i) => (i ? ctx.lineTo(x + p.x, y + p.y * K) : ctx.moveTo(x + p.x, y + p.y * K)));
     ctx.closePath();
   };
+  // A circle lying on the ground.
+  const ringPath = (ctx, x, y, r) => {
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * K, 0, 0, Math.PI * 2);
+  };
+  D.ringPath = ringPath;
 
   // A steady little "random" number per hex, so the ground has some variety.
   const jitter = (h) => {
@@ -42,87 +70,53 @@
     return 'rgb(' + f(n >> 16) + ',' + f((n >> 8) & 255) + ',' + f(n & 255) + ')';
   };
 
+  // The ground: a pale yard, a little different on every hex, with tufts of grass.
+  // High ground, buildings, sandbags and ramps are filmed clay pieces (D.propItems).
   D.ground = (ctx, view, level) => {
     const s = view.size;
-    const all = [];
-    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) all.push({ c, r });
-    // Flat ground first.
-    all.forEach((h) => {
-      const g = R.ground(level, h);
-      const p = D.center(view, h);
-      const base = g.deploy ? '#c9d4a0' : '#ddd2a4';
+    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
+      const h = { c, r }, g = R.ground(level, h), p = D.groundAt(view, h);
       hexPath(ctx, p.x, p.y, s * 0.995);
-      ctx.fillStyle = shade(base, (jitter(h) - 0.5) * 10);
+      ctx.fillStyle = shade(g.deploy ? '#cbd59c' : '#d2d29c', (jitter(h) - 0.5) * 12);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(90,75,40,.10)';
+      ctx.strokeStyle = 'rgba(90,75,40,.13)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      if (g.kind === 'ramp') {
-        ctx.save();
-        hexPath(ctx, p.x, p.y, s * 0.8);
-        ctx.clip();
-        ctx.strokeStyle = 'rgba(120,100,55,.45)';
-        ctx.lineWidth = s * 0.09;
-        for (let i = -2; i <= 2; i++) {
-          ctx.beginPath();
-          ctx.moveTo(p.x - s, p.y + i * s * 0.32);
-          ctx.lineTo(p.x + s, p.y + i * s * 0.32);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-    });
-    // High ground: a lip, then the top.
-    const high = all.filter((h) => R.ground(level, h).height > 0);
-    high.forEach((h) => {
-      const p = D.center(view, h);
-      hexPath(ctx, p.x, p.y + s * 0.18, s);
-      ctx.fillStyle = '#ab9c66';
-      ctx.fill();
-    });
-    high.forEach((h) => {
-      const p = D.center(view, h);
-      hexPath(ctx, p.x, p.y - s * 0.06, s * 0.99);
-      ctx.fillStyle = shade('#ece2b6', (jitter(h) - 0.5) * 8);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(90,75,40,.12)';
-      ctx.stroke();
-    });
-  };
-
-  // Buildings and sandbags, drawn row by row so nearer things overlap further ones.
-  D.objects = (ctx, view, level) => {
-    const s = view.size;
-    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
-      const h = { c, r }, g = R.ground(level, h), p = D.center(view, h);
-      if (g.kind === 'building') {
-        hexPath(ctx, p.x, p.y + s * 0.1, s);
-        ctx.fillStyle = '#6c7384';
-        ctx.fill();
-        hexPath(ctx, p.x, p.y - s * 0.22, s);
-        ctx.fillStyle = '#98a1b4';
-        ctx.fill();
-        hexPath(ctx, p.x, p.y - s * 0.22, s * 0.62);
-        ctx.fillStyle = '#a9b1c2';
-        ctx.fill();
-      } else if (g.kind === 'cover') {
-        const bag = (x, y) => {
-          ctx.beginPath();
-          ctx.ellipse(x, y, s * 0.24, s * 0.15, 0, 0, Math.PI * 2);
-          ctx.fillStyle = '#b8945c';
-          ctx.fill();
-          ctx.strokeStyle = '#7f6338';
-          ctx.lineWidth = Math.max(1, s * 0.05);
-          ctx.stroke();
-        };
-        bag(p.x - s * 0.42, p.y + s * 0.12);
-        bag(p.x, p.y + s * 0.16);
-        bag(p.x + s * 0.42, p.y + s * 0.12);
-        bag(p.x - s * 0.21, p.y - s * 0.08);
-        bag(p.x + s * 0.21, p.y - s * 0.08);
+      if (g.kind === 'building' || g.height > 0) continue;
+      ctx.strokeStyle = 'rgba(104,116,58,.42)';
+      ctx.lineWidth = Math.max(1, s * 0.03);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        const a = Clay.jitter(c, r, i + 1) * Math.PI * 2, d = 0.25 + Clay.jitter(c, r, i + 7) * 0.4;
+        const tx = p.x + Math.cos(a) * d * s, ty = p.y + Math.sin(a) * d * s * K, k = s * 0.07;
+        ctx.beginPath();
+        ctx.moveTo(tx - k, ty); ctx.lineTo(tx - k * 0.3, ty - k * 1.1);
+        ctx.moveTo(tx, ty); ctx.lineTo(tx + k * 0.1, ty - k * 1.4);
+        ctx.moveTo(tx + k, ty); ctx.lineTo(tx + k * 0.4, ty - k * 1.0);
+        ctx.stroke();
       }
     }
   };
+
+  // The standing pieces (buildings, sandbags, hills, ramps) as things to draw back to front with
+  // the soldiers: [{z, x, pri, draw(ctx)}]. Simple shapes stand in until the pictures have loaded.
+  D.propItems = (view, level) => {
+    const s = view.size, items = [], plan = Clay.plan(level);
+    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
+      const h = { c, r }, g = R.ground(level, h), file = plan[Hex.key(h)];
+      if (!file) continue;
+      const p = D.groundAt(view, h);
+      items.push({ z: D.depth(h), x: p.x, pri: 0, draw: (ctx) => {
+        if (Clay.drawProp(ctx, file, p.x, p.y, s)) return;
+        const lift = g.kind === 'building' ? 1.3 : g.kind === 'cover' ? 0.3 : g.height > 0 ? 0.45 : 0.22;
+        hexPath(ctx, p.x, p.y - lift * CC * s, g.kind === 'cover' ? s * 0.6 : s);
+        ctx.fillStyle = g.kind === 'building' ? '#a6adbb' : g.kind === 'cover' ? '#b8945c' : '#e3d9a8';
+        ctx.fill();
+      } });
+    }
+    return items;
+  };
+  D.objects = () => {};
 
   // The start hexes, green: brighter while you are placing soldiers.
   D.deployHexes = (ctx, view, level, bright) => {
@@ -172,8 +166,7 @@
       const score = scores ? scores[i] : f.score;
       const p = D.center(view, f), s = view.size, k = Math.min(1, score / f.need);
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, s * 0.78, 0, Math.PI * 2);
+      ringPath(ctx, p.x, p.y, s * 0.78);
       ctx.fillStyle = k >= 1 ? 'rgba(196,82,74,.35)' : 'rgba(196,82,74,.1)';
       ctx.fill();
       ctx.lineWidth = Math.max(2, s * 0.1);
@@ -181,7 +174,7 @@
       ctx.stroke();
       if (k > 0) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, s * 0.78, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2);
+        ctx.ellipse(p.x, p.y, s * 0.78, s * 0.78 * K, 0, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2);
         ctx.strokeStyle = ENEMY;
         ctx.lineCap = 'round';
         ctx.stroke();
@@ -316,8 +309,7 @@
           // A wait: a ring with its seconds.
           ctx.strokeStyle = u.color;
           ctx.lineWidth = sel ? Math.max(2.5, s * 0.1) : 2;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, s * (i === 0 ? 0.62 : 0.4), 0, Math.PI * 2);
+          ringPath(ctx, p.x, p.y, s * (i === 0 ? 0.62 : 0.4));
           ctx.stroke();
           const bx = p.x + s * (i === 0 ? 0.5 : 0.36), by = p.y - s * (i === 0 ? 0.5 : 0.36);
           D.badge(ctx, bx, by, s * 0.2, u.color, '+' + st.waits);
@@ -400,7 +392,13 @@
 
   // One little soldier, seen from above. Ours point up the map, enemies point down.
   // fall (0 to 1) spins the soldier over and lays it flat.
-  D.soldier = (ctx, view, u, x, y, alpha, fall, dimIcon) => {
+  // In the clay look: the filmed figure, with anim {pose, dir, white} (standing, facing its own way,
+  // when not given). The flat token below stands in until the figure's pictures have loaded.
+  D.soldier = (ctx, view, u, x, y, alpha, fall, dimIcon, anim) => {
+    const a = anim || {};
+    const pose = a.pose || (fall >= 1 ? 'down' : 'stand');
+    const facing = a.dir !== undefined ? a.dir : D.homeDir(u);
+    if (Clay.drawFigure(ctx, u, pose, facing, x, y, view.size, alpha === undefined ? 1 : alpha, a.white || 0)) return;
     const s = view.size, r = s * 0.36;
     const enemy = u.side === 'enemy';
     const body = enemy ? ENEMY : u.color;
@@ -466,6 +464,40 @@
       ctx.stroke();
     }
     ctx.restore();
+  };
+
+  // Which way a soldier faces when nothing else says: ours up the map, enemies down it.
+  D.homeDir = (u) => (u.side === 'enemy' ? 2 : 5);
+
+  // A clay soldier's labels, drawn above it with the other markings: its shape (yours) or
+  // habit (enemies), top left. The flat token carries its own, so nothing is drawn for that.
+  D.marker = (ctx, view, u, x, y, dimIcon) => {
+    if (!Clay.sheet(u)) return;
+    const s = view.size, bx = x - s * 0.44, by = y - s * 0.98;
+    ctx.save();
+    if (u.side === 'enemy') {
+      if (!u.habit) { ctx.restore(); return; }
+      if (dimIcon) ctx.globalAlpha *= 0.4;
+      D.habitIcon(ctx, u.habit, bx, by, s * 0.18);
+    } else {
+      ctx.fillStyle = '#fff';
+      ctx.strokeStyle = u.color;
+      ctx.lineWidth = Math.max(1.5, s * 0.05);
+      D.shape(ctx, u.shape, bx, by, s * 0.13);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  // Someone who has fallen: lying where they fell, their helmet beside their head.
+  // dir: the way they face lying down (from the turn they fell in), or their usual way.
+  D.fallen = (ctx, view, u, x, y, alpha, dir) => {
+    const d = dir === undefined ? D.homeDir(u) : dir, s = view.size;
+    if (!Clay.drawFigure(ctx, u, 'down', d, x, y, s, alpha, 0)) { D.helmet(ctx, view, x, y, u.side); return; }
+    const away = Clay.awayOf(d), cp = Clay.CAP_REST(away);
+    const gx = x + (cp.gx - away.x * 0.5) * s, gy = y + (cp.gz - away.z * 0.5) * K * s;
+    Clay.drawCap(ctx, gx, gy - cp.h * CC * s, gy, s, Clay.colorOf(u), (u.armor || 0) === 0, cp.spin, alpha, (u.armor || 0) >= 3);
   };
 
   // Shade the hexes a soldier could shoot from a hex: darker at normal range, paler at long range.
@@ -546,7 +578,7 @@
     ctx.font = '800 ' + Math.round(h * 0.68) + 'px system-ui, sans-serif';
     const shieldW = hc.cover ? h * 0.75 : 0;
     const w = ctx.measureText(text).width + h * 0.6 + shieldW;
-    const left = x + s * 0.42, top = y - s * 0.62;
+    const left = x + s * 0.42, top = y - s * 0.96;
     ctx.beginPath();
     ctx.roundRect(left, top, w, h, h / 2);
     ctx.fillStyle = aimed ? color : '#fff';
@@ -585,9 +617,13 @@
 
   // The aiming cone: wide and pale while moving, medium when steady, a thin line once settled.
   const CONE = [{ spread: 0.62, alpha: 0.16 }, { spread: 0.3, alpha: 0.24 }, { spread: 0.05, alpha: 0.5 }];
-  D.cone = (ctx, view, x, y, angle, state, color) => {
+  D.cone = (ctx, view, x, y, screenAngle, state, color) => {
     const s = view.size, len = s * 1.7, c = CONE[state];
+    const angle = Math.atan2(Math.sin(screenAngle) / K, Math.cos(screenAngle));
     ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, K);
+    x = 0; y = 0;
     const g = ctx.createRadialGradient(x, y, s * 0.3, x, y, len);
     g.addColorStop(0, color);
     g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -669,7 +705,7 @@
   // lost: just-lost segments, most recent first, each {color, alpha}, drawn in the shooter's colour.
   D.pips = (ctx, view, x, y, hp, max, armorHp, lost) => {
     const s = view.size, w = s * 1.3, h = Math.max(5, s * 0.17);
-    const left = x - w / 2, top = y + s * 0.5;
+    const left = x - w / 2, top = y + s * 0.38;
     ctx.save();
     ctx.fillStyle = 'rgba(40,32,20,.6)';
     ctx.fillRect(left - 1, top - 1, w + 2, h + 2);
@@ -816,7 +852,7 @@
   D.shield = (ctx, view, x, y, alpha) => {
     if (alpha <= 0) return;
     const s = view.size, r = s * 0.24;
-    const cx = x - s * 0.42, cy = y - s * 0.42;
+    const cx = x - s * 0.42, cy = y - s * 0.62;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.beginPath();
@@ -836,8 +872,7 @@
   // A ring round the soldier being followed in a replay.
   D.focusRing = (ctx, view, x, y, color) => {
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(x, y, view.size * 0.62, 0, Math.PI * 2);
+    ringPath(ctx, x, y, view.size * 0.62);
     ctx.setLineDash([view.size * 0.14, view.size * 0.1]);
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(2, view.size * 0.08);
@@ -882,12 +917,11 @@
     }
     if (flash.friendHex && on) {
       const p = D.center(view, flash.friendHex);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, view.size * 0.62, 0, Math.PI * 2);
+      ringPath(ctx, p.x, p.y, view.size * 0.62);
       ctx.strokeStyle = 'rgba(205,60,50,.95)';
       ctx.lineWidth = 3;
       ctx.stroke();
-      D.badge(ctx, p.x + view.size * 0.55, p.y - view.size * 0.55, view.size * 0.24, '#c0564c', String(flash.t));
+      D.badge(ctx, p.x + view.size * 0.55, p.y - view.size * 1.0, view.size * 0.24, '#c0564c', String(flash.t));
     }
     return true;
   };

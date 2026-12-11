@@ -172,7 +172,7 @@
   const loadProps = () => {
     if (PROPS.manifest || PROPS.loading) return;
     PROPS.loading = true;
-    fetch('props/manifest.json?t=' + Date.now(), { cache: 'no-store' })
+    fetch('../props/manifest.json?t=' + Date.now(), { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing'))))
       .then((m) => {
         PROPS.manifest = m;
@@ -181,7 +181,7 @@
           const img = new Image();
           PROPS.imgs[p.file] = { img, ok: false };
           img.onload = () => { PROPS.imgs[p.file].ok = true; dirty = true; };
-          img.src = 'props/' + p.file + '?t=' + Date.now();
+          img.src = '../props/' + p.file + '?t=' + Date.now();
         });
         dirty = true;
       })

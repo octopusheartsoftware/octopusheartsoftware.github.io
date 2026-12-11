@@ -11,7 +11,9 @@
   ];
   const START = [[1, 9], [3, 9], [5, 9], [3, 10]];
 
+  const Clay = window.Clay;
   const S = {
+    downDir: {},  // the way each fallen soldier lies, kept from the turn it fell
     levelData: [], index: 0, level: null, squad: [], enemies: [], plans: {},
     phase: 'equip', run: null, unlockAll: false, result: null,
     selected: 'blue', scrub: 0, play: null, last: null, stats: null, trails: null,
@@ -20,6 +22,8 @@
 
   const $ = (id) => document.getElementById(id);
   const canvas = $('map'), ctx = canvas.getContext('2d');
+  // ?debug lets a test freeze playback at any moment (window.__S.play.paused, .elapsed).
+  if (/[?&]debug\b/.test(location.search)) window.__S = S;
   const up = (u) => u.health > 0;
   const liveSquad = () => S.squad.filter(up);
   const liveEnemies = () => S.enemies.filter(up);
@@ -348,18 +352,31 @@
     const pa = D.center(S.view, a), pb = D.center(S.view, b);
     const e = ease(Math.min(1, frac / 0.5));
     let x = pa.x + (pb.x - pa.x) * e, y = pa.y + (pb.y - pa.y) * e;
+    let moving = !Hex.same(a, b) && frac < 0.5, moveDir = moving ? Clay.dirOfScreen(pb.x - pa.x, pb.y - pa.y) : null;
     const ev = res.events.find((v) => v.kind === 'blocked' && v.id === id && v.t === k + 1);
     if (ev && ev.toward) {
       const pt = D.center(S.view, ev.toward), bump = Math.sin(Math.min(1, frac / 0.4) * Math.PI) * 0.28;
       x += (pt.x - x) * bump;
       y += (pt.y - y) * bump;
+      if (frac < 0.4) { moving = true; moveDir = Clay.dirOfScreen(pt.x - pa.x, pt.y - pa.y); }
     }
     const stopped = res.events.some((v) => v.kind === 'blocked' && v.id === id && v.t <= k + 1);
-    return { x, y, stopped };
+    const z = D.depth(a) + (D.depth(b) - D.depth(a)) * e;
+    return { x, y, z, stopped, moving, moveDir };
   };
 
   const defaultFacing = (u) => (u.side === 'enemy' ? Math.PI / 2 : -Math.PI / 2);
   const angle = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+
+  // Things that stand up (buildings, sandbags, hills, ramps, soldiers) are drawn back to front;
+  // then everyone standing is drawn once more, faintly, so nobody vanishes behind a building.
+  const drawStanding = (items, see) => {
+    items.sort((a, b) => a.z - b.z || a.pri - b.pri || a.x - b.x).forEach((it) => it.draw(ctx));
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    see.forEach((f) => f());
+    ctx.restore();
+  };
 
   const drawPlayback = (w, now) => {
     const p = S.play, res = p.res;
@@ -373,20 +390,9 @@
     // Movement takes the first moment of each second; playPos works in game time, moving by its 0.5 mark.
     const tau = (sec - 1) + 0.5 * clamp01((r - slot.start) / MOVE) + (r >= slot.start + slot.dur ? 0.5 : 0);
     const castIds = Object.keys(res.frames[0]);
+    const s = S.view.size;
 
     D.trails(ctx, S.view, res.frames.slice(0, Math.min(8, sec + 1)), S.squad.concat(S.enemies));
-    if (res.flagScores) {
-      const scores = res.flagScores[r >= slot.start + slot.dur * 0.9 ? sec : sec - 1];
-      D.flags(ctx, S.view, S.flags, scores);
-      setFlagLine(scores);
-    }
-
-    // Anyone already down before this turn stays as a helmet.
-    S.squad.concat(S.enemies).forEach((u) => {
-      if (castIds.includes(u.id)) return;
-      const c = D.center(S.view, u.pos);
-      D.helmet(ctx, S.view, c.x, c.y, u.side);
-    });
 
     const pos = {};
     castIds.forEach((id) => { pos[id] = playPos(res, id, Math.min(7, tau)); });
@@ -398,7 +404,20 @@
     const colorOf = (id) => { const u = unitById(id); return u.side === 'enemy' ? '#c4524a' : u.color; };
     const focus = S.focus && castIds.includes(S.focus) ? S.focus : null;
     const lit = (b) => (!focus || b.from === focus || b.to === focus ? 1 : 0.12);
-    const FALL_LEN = 0.4;
+    // The ground direction a bullet pushes whoever it hits: from the shooter toward them.
+    const awayOf = (b) => {
+      const a = pos[b.from] || D.center(S.view, b.fromHex), t = pos[b.to] || D.center(S.view, b.toHex);
+      const gx = (t.x - a.x) / s, gz = (t.y - a.y) / (D.K * s), l = Math.hypot(gx, gz) || 1;
+      return { x: gx / l, z: gz / l };
+    };
+    // A soldier dies the moment the bullet that drops them lands.
+    const killer = {}, deathAt = {};
+    Object.keys(fellAt).forEach((id) => {
+      const got = bullets.filter((b) => b.to === id && b.kind === 'hit' && b.t === fellAt[id]).sort((a, b) => a.arrive - b.arrive);
+      killer[id] = got[got.length - 1] || null;
+      const t = fellAt[id];
+      deathAt[id] = killer[id] ? killer[id].arrive : p.sched[t].start + p.sched[t].dur - END * 0.6;
+    });
     // Sounds for whatever happened since the last frame.
     const was = p.heard === undefined ? -1 : p.heard;
     if (r > was) {
@@ -407,60 +426,108 @@
         if (inside(b.launch) && (b.j === 0 || !b.look.blast)) Snd.play(b.look.sound);
         if (inside(b.arrive)) { if (b.kind !== 'past') Snd.play(b.kind); }
       });
-      Object.keys(fellAt).forEach((id) => { if (inside(p.sched[fellAt[id]].start + p.sched[fellAt[id]].dur - END * 0.6)) Snd.play('fall'); });
+      Object.keys(deathAt).forEach((id) => { if (inside(deathAt[id] + Clay.DIE_LAND)) Snd.play('fall'); });
       p.heard = r;
     }
-    // A soldier falls just after the last bullet of its second has landed.
-    const fallState = (id) => {
-      const t = fellAt[id];
-      if (!t) return null;
-      const at = p.sched[t].start + p.sched[t].dur - END * 0.6;
-      if (r < at) return null;
-      return clamp01((r - at) / FALL_LEN);
-    };
     p.pos = pos;
 
-    // Cones, aimed at whoever each one is shooting this second.
-    castIds.forEach((id) => {
-      const u = unitById(id);
-      if (fallState(id) !== null) return;
-      const shot = shotsNow.find((x) => x.from === id);
-      let a = defaultFacing(u);
-      if (shot && pos[shot.to]) a = angle(pos[id], pos[shot.to]);
-      D.cone(ctx, S.view, pos[id].x, pos[id].y, a, res.frames[sec][id].st, colorOf(id));
-    });
-
-    // Soldiers with health bars. Each bullet that lands takes one segment, which flashes in the
-    // shooter's colour and fades slowly, so the bar shows who did the damage.
+    // What each one is doing right now: walking, aiming, firing, ducking behind cover as bullets
+    // come in, flinching from a hit, or falling.
+    const face = p.face || (p.face = {});
+    const anim = {};
     castIds.forEach((id) => {
       const u = unitById(id), at = pos[id];
-      const fs = fallState(id);
-      if (fs !== null) {
-        if (fs >= 1) D.helmet(ctx, S.view, at.x, at.y, u.side);
-        else D.soldier(ctx, S.view, u, at.x, at.y, 1, fs);
-        return;
+      const a = { pose: 'stand', dir: face[id] !== undefined ? face[id] : D.homeDir(u), white: 0, gx: 0, gz: 0, bar: 1, alpha: 1 };
+      const toward = (tid) => { const q = pos[tid]; if (q) a.dir = Clay.dirOfScreen(q.x - at.x, q.y - at.y); };
+      const mine = shotsNow.find((x) => x.from === id);
+      if (mine && r >= slot.start + MOVE) { a.pose = 'aim'; toward(mine.to); }
+      if (at.moving) { a.pose = Math.floor(r / 0.18) % 2 ? 'walkB' : 'walkA'; a.dir = at.moveDir; }
+      if (bullets.some((b) => b.to === id && b.cover && r >= b.launch - 0.05 && r < b.arrive + 0.3)) a.pose = 'crouch';
+      const fired = bullets.find((b) => b.from === id && r >= b.launch && r < b.launch + 0.1);
+      if (fired) { a.pose = 'recoil'; a.flash = r < fired.launch + 0.07; toward(fired.to); }
+      const hits = bullets.filter((b) => b.to === id && b.kind === 'hit' && r >= b.arrive && r < b.arrive + 0.4);
+      if (hits.length) {
+        const b = hits.reduce((x, y) => (y.arrive > x.arrive ? y : x));
+        const h = Clay.hit(r - b.arrive, awayOf(b), b.dmg > 1 || !!b.look.spread);
+        if (h) { if (h.pose) a.pose = h.pose; a.dir = h.dir; a.white = h.white; a.gx = h.gx; a.gz = h.gz; }
       }
-      D.soldier(ctx, S.view, u, at.x, at.y);
-      if (focus === id) D.focusRing(ctx, S.view, at.x, at.y, colorOf(id));
-      const landed = bullets.filter((b) => b.to === id && b.kind === 'hit' && b.arrive <= r).sort((a, b) => b.arrive - a.arrive);
-      const hp = Math.max(0, res.frames[0][id].hp - landed.reduce((n, b) => n + b.dmg, 0));
-      const lost = landed.flatMap((b) => Array(b.dmg).fill({ color: colorOf(b.from), alpha: clamp01(1 - (r - b.arrive) / 2.2) }));
-      D.pips(ctx, S.view, at.x, at.y, hp, R.maxHealth(u), u.armor * 3, lost);
-      if (at.stopped) D.badge(ctx, at.x + S.view.size * 0.42, at.y - S.view.size * 0.45, S.view.size * 0.2, '#c0564c', '!');
+      if (deathAt[id] !== undefined && r >= deathAt[id]) {
+        const d = r - deathAt[id], away = killer[id] ? awayOf(killer[id]) : Clay.awayOf(a.dir);
+        Object.assign(a, Clay.die(d, away));
+        a.flash = false;
+        a.dying = { d, away };
+        a.alpha = 1 - 0.2 * clamp01((d - 1.2) / 0.5);
+        S.downDir[id] = a.dir;
+      } else face[id] = a.dir;
+      a.x = at.x + a.gx * s;
+      a.y = at.y + a.gz * D.K * s;
+      anim[id] = a;
     });
 
-    // Bullets in flight, and what each one does when it arrives.
-    const s = S.view.size;
+    // On the ground: the ring where someone fell, the aiming cones, the followed soldier's ring.
+    castIds.forEach((id) => {
+      const a = anim[id];
+      if (a.dying) {
+        Clay.ring(ctx, a.x, a.y, s, (a.dying.d - Clay.DIE_LAND) / 0.8, colorOf(id));
+        Clay.ring(ctx, a.x, a.y, s, (a.dying.d - Clay.DIE_LAND - 0.2) / 0.8, colorOf(id));
+        return;
+      }
+      const shot = shotsNow.find((x) => x.from === id);
+      const ang = shot && pos[shot.to] ? angle(pos[id], pos[shot.to]) : Math.atan2(Math.sin(a.dir * Math.PI / 3) * D.K, Math.cos(a.dir * Math.PI / 3));
+      D.cone(ctx, S.view, a.x, a.y, ang, res.frames[sec][id].st, colorOf(id));
+      if (focus === id) D.focusRing(ctx, S.view, a.x, a.y, colorOf(id));
+    });
+
+    // Standing things back to front, with the soldiers among them.
+    const items = D.propItems(S.view, S.level), see = [];
+    S.squad.concat(S.enemies).forEach((u) => {
+      if (castIds.includes(u.id)) return;
+      const c = D.center(S.view, u.pos);
+      items.push({ z: D.depth(u.pos), pri: 1, x: c.x, draw: () => D.fallen(ctx, S.view, u, c.x, c.y, 0.8, S.downDir[u.id]) });
+    });
+    castIds.forEach((id) => {
+      const u = unitById(id), a = anim[id], at = pos[id];
+      const draw = () => D.soldier(ctx, S.view, u, a.x, a.y, a.alpha, 0, false, a);
+      items.push({ z: at.z, pri: 2, x: a.x, draw: () => {
+        draw();
+        if (a.dying) Clay.dust(ctx, a.x, a.y - s * 0.06, s, (a.dying.d - Clay.DIE_LAND) / 0.75, at.x * 0.1);
+      } });
+      if (a.dying) {
+        const cp = Clay.capAt(a.dying.d, a.dying.away);
+        if (cp) {
+          const gx = at.x + cp.gx * s, gy = at.y + cp.gz * D.K * s;
+          items.push({ z: at.z + cp.gz, pri: 3, x: gx, draw: () => Clay.drawCap(ctx, gx, gy - cp.h * D.C * s, gy, s, colorOf(id),
+            (u.armor || 0) === 0, cp.spin, Math.max(0.8, a.alpha), (u.armor || 0) >= 3) });
+        }
+      } else see.push(draw);
+    });
+    drawStanding(items, see);
+
+    // Muzzle flashes, then bullets in flight and what each one does when it arrives.
+    const muzzleOf = (id, pose) => {
+      const u = unitById(id), a = anim[id];
+      if (!a) { const c = D.center(S.view, u.pos); return { x: c.x, y: c.y - 0.6 * D.C * s }; }
+      return Clay.muzzle(u, pose || 'aim', a.dir, a.x, a.y, s) || { x: a.x, y: a.y - 0.6 * D.C * s };
+    };
+    castIds.forEach((id) => {
+      const a = anim[id];
+      if (!a.flash) return;
+      const m = muzzleOf(id, 'recoil'), th = a.dir * Math.PI / 3;
+      Clay.flash(ctx, m.x, m.y, Math.atan2(Math.sin(th) * D.K, Math.cos(th)), s);
+    });
     bullets.forEach((b) => {
       if (r < b.launch || r > b.arrive + 0.5) return;
-      const a = D.center(S.view, b.fromHex), tc = D.center(S.view, b.toHex);
+      const a = muzzleOf(b.from);
+      const ta = anim[b.to];
+      const tc = ta ? Clay.chest(ta.pose, ta.x, ta.y, s) : (() => { const c = D.center(S.view, b.toHex); return { x: c.x, y: c.y - 0.7 * D.C * s }; })();
       const ang = angle(a, tc), alpha = lit(b), look = b.look;
       // A spread weapon fans its pellets out: each misses along its own line, and hits land across the target.
       const side = look.spread ? b.fan * s * 0.7 + (rnd(b.salt, 3, 5) - 0.5) * s * 0.12 : (rnd(b.salt, 3, 5) - 0.5) * s * 0.36;
       let end;
-      if (b.kind === 'hit') { const w = look.spread ? 1 : 0.5; end = { x: tc.x + Math.cos(ang + 1.57) * side * w, y: tc.y + Math.sin(ang + 1.57) * side * w }; }
+      if (b.kind === 'hit') { const k = look.spread ? 0.6 : 0.3; end = { x: tc.x + Math.cos(ang + 1.57) * side * k, y: tc.y + Math.sin(ang + 1.57) * side * k }; }
       else if (b.kind === 'bag') {
-        const c = b.bag ? D.center(S.view, b.bag) : { x: tc.x - Math.cos(ang) * s * 0.5, y: tc.y - Math.sin(ang) * s * 0.5 };
+        const g = b.bag ? D.groundAt(S.view, b.bag) : null;
+        const c = g ? { x: g.x, y: g.y - 0.3 * D.C * s } : { x: tc.x - Math.cos(ang) * s * 0.5, y: tc.y - Math.sin(ang) * s * 0.5 };
         end = { x: c.x + Math.cos(ang + 1.57) * side * 0.6, y: c.y + Math.sin(ang + 1.57) * side * 0.6 };
       } else if (look.spread) {
         const fa = ang + b.fan * look.spread + (rnd(b.salt, 7, 2) - 0.5) * 0.1, len = Math.hypot(tc.x - a.x, tc.y - a.y) + s * 0.9;
@@ -477,28 +544,39 @@
       else { ctx.save(); ctx.globalAlpha = alpha; D.dust(ctx, S.view, end.x, end.y, ang, after, 1, b.salt); ctx.restore(); }
     });
 
-    // A shield on anyone cover is protecting right now, and a running "-N" for each second's hits.
+    // Health bars (each bullet that lands takes its damage in segments that flash in the shooter's
+    // colour and fade slowly), labels, a shield on anyone cover is protecting, and the "-N" for hits.
     castIds.forEach((id) => {
-      if (fallState(id) !== null) return;
-      const at = pos[id];
+      const u = unitById(id), a = anim[id], at = pos[id];
+      if (a.bar <= 0.02) return;
+      ctx.save();
+      ctx.globalAlpha = a.bar;
+      const landed = bullets.filter((b) => b.to === id && b.kind === 'hit' && b.arrive <= r).sort((x, y) => y.arrive - x.arrive);
+      const hp = Math.max(0, res.frames[0][id].hp - landed.reduce((n, b) => n + b.dmg, 0));
+      const lost = landed.flatMap((b) => Array(b.dmg).fill({ color: colorOf(b.from), alpha: clamp01(1 - (r - b.arrive) / 2.2) }));
+      D.pips(ctx, S.view, a.x, a.y, hp, R.maxHealth(u), u.armor * 3, lost);
+      if (!a.dying) D.marker(ctx, S.view, u, a.x, a.y);
+      ctx.restore();
+      if (at.stopped && !a.dying) D.badge(ctx, a.x + s * 0.42, a.y - s * 0.9, s * 0.2, '#c0564c', '!');
+      if (a.dying) return;
       let shieldA = 0;
       bullets.forEach((b) => {
         if (b.to !== id || !b.cover || r < b.launch) return;
         const k = r < b.arrive ? 1 : 1 - (r - b.arrive) / 0.5;
         shieldA = Math.max(shieldA, Math.min(1, k) * lit(b));
       });
-      D.shield(ctx, S.view, at.x, at.y, shieldA);
+      D.shield(ctx, S.view, a.x, a.y, shieldA);
     });
     [sec - 1, sec].forEach((t) => {
       castIds.forEach((id) => {
         const got = bullets.filter((b) => b.t === t && b.to === id && b.kind === 'hit' && b.arrive <= r);
-        if (!got.length || !pos[id]) return;
+        if (!got.length || !anim[id]) return;
         const last = Math.max(...got.map((b) => b.arrive));
         const k = (r - last) / 0.8;
         if (k >= 1) return;
         ctx.save();
         ctx.globalAlpha = focus && focus !== id && !got.some((b) => b.from === focus) ? 0.15 : 1;
-        D.pop(ctx, S.view, pos[id].x, pos[id].y, Math.max(0.01, k), got.reduce((n, b) => n + b.dmg, 0));
+        D.pop(ctx, S.view, anim[id].x, anim[id].y - s * 0.45, Math.max(0.01, k), got.reduce((n, b) => n + b.dmg, 0));
         ctx.restore();
       });
     });
@@ -535,18 +613,12 @@
     const w = canvas.clientWidth, h = canvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
     D.ground(ctx, S.view, S.level);
-    D.objects(ctx, S.view, S.level);
-    D.loops(ctx, S.view, S.enemies);
     if (S.phase !== 'battle') D.deployHexes(ctx, S.view, S.level, S.phase === 'deploy');
 
     if (S.play) { drawPlayback(w, now); return; }
-    D.flags(ctx, S.view, S.flags);
-    // The Tactician's route to the flag this turn (like a patrol loop: where it heads, not when).
-    if (S.flags.length && !S.over && S.scrub === 0) {
-      const ep = R.enemyPlans(S.level, liveEnemies(), liveSquad(), S.flags);
-      liveEnemies().filter((e) => e.habit === 'tactician').forEach((e) => D.route(ctx, S.view, e.pos, ep[e.id]));
-    }
+    const s = S.view.size;
 
+    // On the ground: last turn's trails, shading for reach and danger, rings, aiming cones.
     D.trails(ctx, S.view, S.trails, S.squad.concat(S.enemies));
     const sel = unitById(S.selected);
     if (S.scrub > 0 && sel && up(sel)) D.range(ctx, S.view, S.level, sel, R.posAt(sel, S.plans[sel.id], S.scrub));
@@ -566,59 +638,87 @@
       if (k === 0) still += selU.still;
       D.reach(ctx, S.view, S.level, Object.assign({}, selU, { still }), from, selU.color);
     }
-    D.paths(ctx, S.view, liveSquad(), S.plans, S.selected, S.cut);
-    const rushing = R.rusherTargets(S.level, liveEnemies(), liveSquad());
-    if (S.scrub === 0) D.rushLines(ctx, S.view, liveEnemies(), liveSquad(), rushing);
+    liveEnemies().forEach((e) => {
+      if (S.enemyCard !== e.id) return;
+      const p = D.center(S.view, e.pos);
+      D.ringPath(ctx, p.x, p.y, s * 0.6);
+      ctx.strokeStyle = '#c4524a';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    });
+    liveSquad().forEach((u) => {
+      if (u.id !== S.selected || S.scrub !== 0) return;
+      const p = D.center(S.view, u.pos);
+      D.ringPath(ctx, p.x, p.y, s * 0.55);
+      ctx.fillStyle = u.color + '33';
+      ctx.fill();
+    });
+    // Everyone faces whoever they would shoot; cones show how well they'd shoot right now.
+    const face = {};
+    const everyone = liveSquad().concat(liveEnemies());
+    everyone.forEach((u) => {
+      const foes = everyone.filter((x) => x.side !== u.side);
+      const pick = R.pickTarget(S.level, u, foes);
+      const a = D.center(S.view, u.pos);
+      const ang = pick ? angle(a, D.center(S.view, pick.t.pos)) : defaultFacing(u);
+      face[u.id] = pick ? Clay.dirOfAngle(ang) : D.homeDir(u);
+      if (S.scrub === 0) D.cone(ctx, S.view, a.x, a.y, ang, R.stateOf(u), u.side === 'enemy' ? '#c4524a' : u.color);
+    });
 
-    // The fallen stay as helmets.
+    // Standing things back to front, with the soldiers among them.
+    const rushing = R.rusherTargets(S.level, liveEnemies(), liveSquad());
+    const items = D.propItems(S.view, S.level), see = [];
+    const stand = (u, p, alpha, anim, dim) => {
+      const draw = () => D.soldier(ctx, S.view, u, p.x, p.y, alpha, 0, dim, anim);
+      items.push({ z: p.z, pri: 2, x: p.x, draw });
+      see.push(draw);
+    };
     S.squad.concat(S.enemies).forEach((u) => {
       if (up(u)) return;
       const p = D.center(S.view, u.pos);
-      D.helmet(ctx, S.view, p.x, p.y, u.side);
+      items.push({ z: D.depth(u.pos), pri: 1, x: p.x, draw: () => D.fallen(ctx, S.view, u, p.x, p.y, 0.8, S.downDir[u.id]) });
     });
-
-    // Cones show how well each one would shoot right now, aimed at whoever it would pick.
-    if (S.scrub === 0) {
-      const everyone = liveSquad().concat(liveEnemies());
-      everyone.forEach((u) => {
-        const foes = everyone.filter((x) => x.side !== u.side);
-        const pick = R.pickTarget(S.level, u, foes);
-        const a = D.center(S.view, u.pos);
-        const ang = pick ? angle(a, D.center(S.view, pick.t.pos)) : defaultFacing(u);
-        D.cone(ctx, S.view, a.x, a.y, ang, R.stateOf(u), u.side === 'enemy' ? '#c4524a' : u.color);
-      });
-    }
-
     liveEnemies().forEach((e) => {
       const p = D.center(S.view, e.pos);
-      D.soldier(ctx, S.view, e, p.x, p.y, 1, 0, e.habit === 'rusher' && !rushing[e.id]);
-      D.pips(ctx, S.view, p.x, p.y, e.health, R.maxHealth(e), e.armor * 3);
-      if (S.enemyCard === e.id) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, S.view.size * 0.6, 0, Math.PI * 2);
-        ctx.strokeStyle = '#c4524a';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-      }
+      stand(e, { x: p.x, y: p.y, z: D.depth(e.pos) }, 1, { dir: face[e.id] }, e.habit === 'rusher' && !rushing[e.id]);
     });
     liveSquad().forEach((u) => {
       const p = D.center(S.view, u.pos);
-      if (u.id === S.selected && S.scrub === 0) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, S.view.size * 0.55, 0, Math.PI * 2);
-        ctx.fillStyle = u.color + '33';
-        ctx.fill();
-      }
-      D.soldier(ctx, S.view, u, p.x, p.y, S.scrub > 0 ? 0.3 : 1);
-      if (S.scrub === 0) D.pips(ctx, S.view, p.x, p.y, u.health, R.maxHealth(u), u.armor * 3);
+      stand(u, { x: p.x, y: p.y, z: D.depth(u.pos) }, S.scrub > 0 ? 0.3 : 1, { dir: face[u.id] });
     });
-    // Ghosts: where everyone on your side will be at the second picked on the slider.
+    // Ghosts: where everyone on your side will be at the second picked on the slider, walking
+    // if they are on the move then.
     if (S.scrub > 0) {
       liveSquad().forEach((u) => {
-        const p = D.center(S.view, R.posAt(u, S.plans[u.id], S.scrub));
-        D.soldier(ctx, S.view, u, p.x, p.y, u.id === S.selected ? 0.95 : 0.75);
+        const at = R.posAt(u, S.plans[u.id], S.scrub), was = R.posAt(u, S.plans[u.id], S.scrub - 1);
+        const p = D.center(S.view, at), q = D.center(S.view, was);
+        const moving = !Hex.same(at, was);
+        stand(u, { x: p.x, y: p.y, z: D.depth(at) }, u.id === S.selected ? 0.95 : 0.75,
+          moving ? { pose: 'walkA', dir: Clay.dirOfScreen(p.x - q.x, p.y - q.y) } : { dir: face[u.id] });
       });
     }
+    drawStanding(items, see);
+
+    // On top: patrol loops, flags, routes, orders, health bars, labels and chances.
+    D.loops(ctx, S.view, S.enemies);
+    D.flags(ctx, S.view, S.flags);
+    // The Tactician's route to the flag this turn (like a patrol loop: where it heads, not when).
+    if (S.flags.length && !S.over && S.scrub === 0) {
+      const ep = R.enemyPlans(S.level, liveEnemies(), liveSquad(), S.flags);
+      liveEnemies().filter((e) => e.habit === 'tactician').forEach((e) => D.route(ctx, S.view, e.pos, ep[e.id]));
+    }
+    D.paths(ctx, S.view, liveSquad(), S.plans, S.selected, S.cut);
+    if (S.scrub === 0) D.rushLines(ctx, S.view, liveEnemies(), liveSquad(), rushing);
+    liveEnemies().forEach((e) => {
+      const p = D.center(S.view, e.pos);
+      D.pips(ctx, S.view, p.x, p.y, e.health, R.maxHealth(e), e.armor * 3);
+      D.marker(ctx, S.view, e, p.x, p.y, e.habit === 'rusher' && !rushing[e.id]);
+    });
+    liveSquad().forEach((u) => {
+      const p = D.center(S.view, u.pos);
+      if (S.scrub === 0) D.pips(ctx, S.view, p.x, p.y, u.health, R.maxHealth(u), u.armor * 3);
+      if (S.scrub === 0) D.marker(ctx, S.view, u, p.x, p.y);
+    });
     // What the selected soldier could shoot: a chance tag on each enemy in reach, from where its
     // orders end (or from the second picked on the slider), at how still it will be by then.
     // Enemies are taken where they stand now; the game never guesses where they will be.
@@ -911,12 +1011,17 @@
     down = null;
     if (moved > 14) return;
     if (S.play) {
-      const near = Object.keys(S.play.pos).find((id) => Math.hypot(S.play.pos[id].x - ev.offsetX, S.play.pos[id].y - ev.offsetY) < S.view.size * 0.6);
+      const near = Object.keys(S.play.pos).find((id) => Math.hypot(S.play.pos[id].x - ev.offsetX, S.play.pos[id].y - S.view.size * 0.35 - ev.offsetY) < S.view.size * 0.6);
       if (near) S.focus = S.focus === near ? null : near;
       else togglePause();
       return;
     }
-    const h = D.hexAt(S.view, S.level, ev.offsetX, ev.offsetY);
+    // Tapping a soldier's body counts as tapping the hex it stands on (the nearest one wins).
+    const sz = S.view.size;
+    const body = S.level && liveSquad().concat(liveEnemies()).map((u) => ({ u, p: D.center(S.view, u.pos) }))
+      .filter((o) => Math.abs(ev.offsetX - o.p.x) < sz * 0.32 && ev.offsetY < o.p.y + sz * 0.1 && ev.offsetY > o.p.y - sz * 1.05)
+      .sort((a, b) => b.p.y - a.p.y)[0];
+    const h = body ? body.u.pos : D.hexAt(S.view, S.level, ev.offsetX, ev.offsetY);
     if (h) tapHex(h);
     else hideEnemy();
   });
