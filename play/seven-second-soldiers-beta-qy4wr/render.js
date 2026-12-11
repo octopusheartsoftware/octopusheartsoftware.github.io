@@ -543,6 +543,7 @@
   D.fallen = (ctx, view, u, x, y, alpha, dir) => {
     const d = dir === undefined ? D.homeDir(u) : dir, s = view.size;
     if (!Clay.drawFigure(ctx, u, 'down', d, x, y, s, alpha, 0)) { D.helmet(ctx, view, x, y, u.side); return; }
+    if (Clay.dropsCap && !Clay.dropsCap(u)) return;
     const away = Clay.awayOf(d), cp = Clay.CAP_REST(away);
     const gx = x + (cp.gx - away.x * 0.5) * s, gy = y + (cp.gz - away.z * 0.5) * K * s;
     Clay.drawCap(ctx, gx, gy - cp.h * CC * s, gy, s, Clay.colorOf(u), (u.armor || 0) === 0, cp.spin, alpha, (u.armor || 0) >= 3);

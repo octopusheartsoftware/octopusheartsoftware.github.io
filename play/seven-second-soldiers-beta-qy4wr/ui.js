@@ -498,7 +498,7 @@
         if (a.dying) Clay.dust(ctx, a.x, a.y - s * 0.06, s, (a.dying.d - Clay.DIE_LAND) / 0.75, at.x * 0.1);
       } });
       if (a.dying) {
-        const cp = Clay.capAt(a.dying.d, a.dying.away);
+        const cp = Clay.dropsCap && !Clay.dropsCap(u) ? null : Clay.capAt(a.dying.d, a.dying.away);
         if (cp) {
           const gx = at.x + cp.gx * s, gy = at.y + cp.gz * D.K * s;
           items.push({ z: at.z + cp.gz, pri: 3, x: gx, draw: () => Clay.drawCap(ctx, gx, gy - cp.h * D.C * s, gy, s, colorOf(id),

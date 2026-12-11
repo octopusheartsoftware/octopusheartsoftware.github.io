@@ -13,10 +13,11 @@
   const base = me ? me.split('?')[0].replace(/[^/]*$/, '') : '';
 
   const Clay = { K, C, props: null, propImg: {}, spr: null, sheets: {}, whites: new Map(), plans: {} };
-  // Test switch: with ?concept in the page address the shotgun soldiers (both sides) use the concept Breacher
-  // filmed into concept/sprites/ (film-sprites.cmd --game --concept=breacher), with that folder's own manifest
-  // (sheet layout and gun-tip points). Without it nothing changes.
-  Clay.concept = /[?&]concept(=|&|$)/.test(location.search) ? { units: { breacher: true }, spr: null, failed: false } : null;
+  // Test switch: with ?concept in the page address every unit listed in concept/sprites/manifest.json (today the
+  // Breacher and the Sniper, both sides) uses its concept body filmed there (film-sprites.cmd --game
+  // --concept=breacher,sniper), with that folder's own manifest (sheet layout and gun-tip points).
+  // Without it nothing changes.
+  Clay.concept = /[?&]concept(=|&|$)/.test(location.search) ? { units: {}, spr: null, failed: false } : null;
   const TEAM_OF = { '#2f7fd1': 'blue', '#e07a1f': 'orange', '#8c5bd0': 'purple', '#c99a12': 'yellow' };
   const UNIT_OF = { pistol: 'recruit', rifle: 'trooper', shotgun: 'breacher', sniper: 'sniper' };
   const ENEMY = '#c4524a';
@@ -33,7 +34,10 @@
   }).catch(() => {});
   getJSON(base + 'sprites/manifest.json').then((m) => { Clay.spr = m; }).catch(() => {});
   if (Clay.concept) {
-    getJSON(base + 'concept/sprites/manifest.json').then((m) => { Clay.concept.spr = m; })
+    getJSON(base + 'concept/sprites/manifest.json').then((m) => {
+      (m.units || []).forEach((u) => { Clay.concept.units[u] = true; });
+      Clay.concept.spr = m;
+    })
       .catch(() => { Clay.concept.failed = true; });   // missing: fall back to today's sheets
   }
 
@@ -110,6 +114,9 @@
   const isConcept = (u) => !!(Clay.concept && !Clay.concept.failed && Clay.concept.units[UNIT_OF[u.weapon] || 'trooper']);
   Clay.sheetName = (u) => (isConcept(u) ? 'concept-' : '') + (UNIT_OF[u.weapon] || 'trooper') + '-a' +
     Math.max(0, Math.min(3, u.armor || 0)) + '-' + (u.side === 'enemy' ? 'red' : (TEAM_OF[u.color] || 'blue'));
+  // Whether a falling soldier's helmet flies off. The concept Sniper's hood stays on his head (it is in his
+  // death pictures), so nothing is thrown for him.
+  Clay.dropsCap = (u) => !(isConcept(u) && UNIT_OF[u.weapon] === 'sniper');
   // The manifest (sheet layout, gun tips) a soldier's sheet comes with: the concept folder's or the usual one.
   const manOf = (u) => (isConcept(u) ? Clay.concept.spr : Clay.spr);
   // The sheet for a soldier, starting to load it the first time it's asked for. null until it's there.
