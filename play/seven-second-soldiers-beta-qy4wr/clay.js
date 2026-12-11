@@ -42,15 +42,8 @@
   };
   Clay.jitter = jitter;
 
-  // A ramp rises toward its neighbouring high ground (0..5 = right, down-right, ... up-right).
-  const rampDir = (level, h) => {
-    const ns = Hex.neighbors(h);
-    for (const i of [4, 5, 1, 2, 0, 3]) {
-      const g = R.ground(level, ns[i]);
-      if (g && g.height > 0) return i;
-    }
-    return 4;
-  };
+  // A ramp climbs toward its top, the one high hex it leads to (the rules' R.rampEnds).
+  const rampDir = (level, h) => { const d = R.rampEnds(level, h).dir; return d >= 0 ? d : 4; };
 
   // Which picture each terrain hex uses, the same every time for a level. Every hex of one joined
   // building shares a style; neighbouring sandbags are never the same shape.

@@ -72,7 +72,7 @@
     const el = $('flag-line');
     if (!el) return;
     if (!S.flags || !S.flags.length) { el.textContent = ''; return; }
-    el.textContent = S.flags.map((f, i) => 'Flag ' + (scores ? scores[i] : f.score) + '/' + f.need).join(' · ');
+    el.textContent = S.flags.map((f, i) => (f.taken ? 'Flag grabbed' : 'Flag ' + (scores ? scores[i] : f.score) + '/' + f.need)).join(' · ');
   };
   const isDeploy = (h) => S.level.deploy.some((d) => Hex.same(d, h));
 
@@ -81,7 +81,7 @@
     id: S.level.id, turn: S.turn,
     squad: S.squad.map((u) => ({ pos: u.pos, health: u.health, still: u.still })),
     enemies: S.enemies.map((u) => ({ pos: u.pos, health: u.health, still: u.still, habit: u.habit, promoted: !!u.promoted })),
-    flags: S.flags.map((f) => f.score),
+    flags: S.flags.map((f) => (f.taken ? { score: f.score, taken: f.taken } : f.score)),
   });
   const resumeLevel = () => {
     const L = S.run.inLevel;
@@ -93,7 +93,11 @@
       Object.assign(S.enemies[n], { pos: x.pos, health: x.health, still: x.still });
       if (x.habit) { S.enemies[n].habit = x.habit; S.enemies[n].promoted = !!x.promoted; }
     });
-    (L.flags || []).forEach((score, n) => { if (S.flags[n]) S.flags[n].score = score; });
+    (L.flags || []).forEach((x, n) => {
+      if (!S.flags[n]) return;
+      S.flags[n].score = typeof x === 'number' ? x : x.score;
+      S.flags[n].taken = typeof x === 'number' ? null : x.taken || null;
+    });
     S.turn = L.turn;
     S.phase = 'battle';
     const first = liveSquad()[0];
@@ -115,7 +119,7 @@
   const endLevel = (how) => {
     S.over = how;
     Snd.play(how === 'won' ? 'won' : 'lost');
-    S.result = C.finish(S.run, S.levelData[S.index], how, S.squad, S.level.deploy, S.enemies);
+    S.result = C.finish(S.run, S.levelData[S.index], how, S.squad, S.level.deploy, S.enemies, S.flags);
     saveRun();
     showResult();
     refreshPanels();
@@ -331,7 +335,7 @@
         const next = liveSquad()[0];
         if (next) S.selected = next.id;
       }
-      R.promoteTactician(S.enemies, S.flags); // so the new Tactician wears its flag while you plan
+      R.promoteTactician(S.enemies, S.flags, S.level); // so the new Tactician wears its flag while you plan
       const out = R.outcome(S.squad.concat(S.enemies), S.flags);
       if (out) { endLevel(out); return; }
       S.run.inLevel = snapshot();
@@ -427,6 +431,7 @@
         if (inside(b.arrive)) { if (b.kind !== 'past') Snd.play(b.kind); }
       });
       Object.keys(deathAt).forEach((id) => { if (inside(deathAt[id] + Clay.DIE_LAND)) Snd.play('fall'); });
+      res.events.forEach((e) => { if (e.kind === 'grab' && inside(p.sched[e.t].start + p.sched[e.t].dur)) Snd.play('grab'); });
       p.heard = r;
     }
     p.pos = pos;
@@ -502,6 +507,28 @@
       } else see.push(draw);
     });
     drawStanding(items, see);
+
+    // Flags as they stand at this moment: the last whole second played (scores and who grabbed them).
+    if (res.flagScores) {
+      const k = r >= slot.start + slot.dur ? sec : sec - 1;
+      D.flags(ctx, S.view, S.flags, res.flagScores[k], res.flagTaken && res.flagTaken[k], (id) => (unitById(id) || {}).color);
+      res.events.filter((e) => e.kind === 'grab').forEach((e) => {
+        const at = p.sched[e.t].start + p.sched[e.t].dur, age = r - at;
+        if (age < 0 || age > 1.4) return;
+        const f = S.flags[e.flag], c = D.center(S.view, f);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (1.4 - age) / 0.4);
+        ctx.font = '800 ' + Math.round(s * 0.42) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#fffaf0';
+        ctx.fillStyle = (unitById(e.id) || {}).color || '#2f7fd1';
+        const y = c.y - s * (1.1 + age * 0.5);
+        ctx.strokeText('Flag grabbed!', c.x, y);
+        ctx.fillText('Flag grabbed!', c.x, y);
+        ctx.restore();
+      });
+    }
 
     // Muzzle flashes, then bullets in flight and what each one does when it arrives.
     const muzzleOf = (id, pose) => {
@@ -701,7 +728,7 @@
 
     // On top: patrol loops, flags, routes, orders, health bars, labels and chances.
     D.loops(ctx, S.view, S.enemies);
-    D.flags(ctx, S.view, S.flags);
+    D.flags(ctx, S.view, S.flags, null, null, (id) => (unitById(id) || {}).color);
     // The Tactician's route to the flag this turn (like a patrol loop: where it heads, not when).
     if (S.flags.length && !S.over && S.scrub === 0) {
       const ep = R.enemyPlans(S.level, liveEnemies(), liveSquad(), S.flags);
@@ -868,6 +895,7 @@
 
   // ---------- The gear screen ----------
   const COIN = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#e3b341" stroke="#a87b16" stroke-width="1.5"/></svg>';
+  const FLAG_ICON = '<svg viewBox="0 0 16 16"><path d="M4 15V1.5" stroke="#5a4a3a" stroke-width="1.8" stroke-linecap="round"/><path d="M4.6 2 13.5 5 4.6 8z" fill="#c4524a"/></svg>';
   const AIM = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   const RISK = '<svg viewBox="0 0 16 16"><path d="M8 1.8 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.8" r="1" fill="currentColor"/></svg>';
   const GAIN = '<svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -894,6 +922,7 @@
       '<span class="chip bank" title="Credits in the bank">' + COIN + run.bank + '</span>' +
       '<span class="chip risk" title="Gear going in: lost if the soldier carrying it falls">' + RISK + 'At risk ' + C.atRisk(run) + '</span>' +
       '<span class="chip gain" title="Pay for taking down every enemy here (paid however the level ends)">' + AIM + '+' + S.enemies.reduce((s, e) => s + C.killPay(e), 0) + '</span>' +
+      S.flags.filter((f) => f.pay).map((f) => '<span class="chip gain" title="Pay for grabbing the enemy flag: stand a soldier on it (paid however the level ends)">' + FLAG_ICON + '+' + f.pay + '</span>').join('') +
       '<span class="chip gain" title="' + (rw.first ? 'First clear' : 'Replay') + ' pays ' + rw.base + (rw.bonus ? '; ' + rw.bonus + ' more if nobody is lost (once)' : '') + '">' + GAIN + '+' + rw.base + (rw.bonus ? ' +' + rw.bonus : '') + '</span>';
     const kits = $('kits');
     kits.innerHTML = '';
@@ -993,6 +1022,7 @@
           (x.home ? '<span class="home">Home</span>' : '<span class="gone">' + (x.lost ? 'Lost &minus;' + x.lost : 'Lost') + '</span>') + '</div>';
       });
       if (res.kills) rows += '<div class="r earn" title="Pay for enemies taken down">' + AIM + res.kills + ' down +' + res.killPay + '</div>';
+      if (res.grabs) rows += '<div class="r earn" title="Pay for grabbing the enemy flag">' + FLAG_ICON + 'Flag grabbed +' + res.grabPay + '</div>';
       if (res.base) rows += '<div class="r earn" title="Pay for clearing the level">' + COIN + 'Cleared +' + res.base + (res.bonus ? ', nobody lost +' + res.bonus : '') + '</div>';
     }
     $('result-rows').innerHTML = rows;

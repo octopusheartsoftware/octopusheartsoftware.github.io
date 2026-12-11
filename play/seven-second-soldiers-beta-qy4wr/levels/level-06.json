@@ -42,7 +42,7 @@
         2
       ],
       "weapon": "rifle",
-      "armor": 1,
+      "armor": 2,
       "habit": "sentry"
     },
     {
@@ -100,7 +100,8 @@
         5,
         1
       ],
-      "need": 14
+      "need": 14,
+      "pay": 50
     }
   ]
 }

@@ -78,9 +78,10 @@
   // The end of a level. how: 'won', 'lost', 'flag' (the enemy filled a flag; survivors come home)
   // or 'retreat'. squad: the soldiers in roster order,
   // with health and pos. deploy: the start hexes (for a retreat). enemies: to pay for those down.
+  // flags: the level's enemy flags; each one your squad took pays its "pay", however the level ends.
   // Changes the run and returns what happened:
-  // {how, earned, base, bonus, kills, killPay, first, rows: [{i, home, kit, lost}]}.
-  C.finish = (run, data, how, squad, deploy, enemies) => {
+  // {how, earned, base, bonus, kills, killPay, grabs, grabPay, first, rows: [{i, home, kit, lost}]}.
+  C.finish = (run, data, how, squad, deploy, enemies, flags) => {
     const onDeploy = (u) => (deploy || []).some((h) => h.c === u.pos.c && h.r === u.pos.r);
     const rows = squad.map((u, i) => {
       const kit = { weapon: run.roster[i].weapon, armor: run.roster[i].armor };
@@ -91,6 +92,9 @@
     });
     const down = (enemies || []).filter((e) => e.health <= 0);
     const out = { how, earned: 0, base: 0, bonus: 0, first: false, rows, kills: down.length, killPay: down.reduce((s, e) => s + C.killPay(e), 0) };
+    const grabbed = (flags || []).filter((f) => f.taken);
+    out.grabs = grabbed.length;
+    out.grabPay = grabbed.reduce((s, f) => s + (f.pay || 0), 0);
     if (how === 'won') {
       const r = C.rewardFor(run, data);
       out.first = r.first;
@@ -98,7 +102,7 @@
       if (rows.every((x) => x.home) && r.bonus) { out.bonus = r.bonus; run.bonus[data.id] = true; }
       run.cleared[data.id] = true;
     }
-    out.earned = out.base + out.bonus + out.killPay;
+    out.earned = out.base + out.bonus + out.killPay + out.grabPay;
     run.bank += out.earned;
     run.inLevel = null;
     return out;

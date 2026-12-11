@@ -96,6 +96,33 @@
         ctx.stroke();
       }
     }
+    // The foot of every ramp: a worn patch with two arrows pointing up the stairs, the only way on.
+    for (let r = 0; r < level.h; r++) for (let c = 0; c < level.w; c++) {
+      const h = { c, r };
+      if (R.ground(level, h).kind !== 'ramp') continue;
+      const e = R.rampEnds(level, h);
+      if (!e.foot || !R.ground(level, e.foot)) continue;
+      const f = D.groundAt(view, e.foot), to = D.groundAt(view, h);
+      const ax = to.x - f.x, ay = (to.y - f.y) / K, l = Math.hypot(ax, ay) || 1, ux = ax / l, uy = ay / l;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(f.x + ux * s * 0.2, f.y + uy * s * 0.2 * K, s * 0.5, s * 0.5 * K, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(150,118,70,.28)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(110,80,40,.75)';
+      ctx.lineWidth = Math.max(1.5, s * 0.07);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      [-0.12, 0.2].forEach((o) => {
+        const cx = f.x + ux * o * s, cy = f.y + uy * o * s * K, w = s * 0.17;
+        ctx.beginPath();
+        ctx.moveTo(cx - ux * w - uy * w, cy + (-uy * w + ux * w) * K);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx - ux * w + uy * w, cy + (-uy * w - ux * w) * K);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
   };
 
   // The standing pieces (buildings, sandbags, hills, ramps) as things to draw back to front with
@@ -160,12 +187,33 @@
   };
 
   // Enemy flags: a red pennant on a pole, with a ring round the hex that fills as the enemy scores
-  // (score of need) and the count beside it. A full flag glows.
-  D.flags = (ctx, view, flags, scores) => {
+  // (score of need) and the count beside it. A full flag glows. A flag one of your soldiers grabbed
+  // flies their colour, with no ring or count (it is out of play). takenBy: who holds each flag
+  // (defaults to the flags' own state); colorOf: a soldier's id to their colour.
+  D.flags = (ctx, view, flags, scores, takenBy, colorOf) => {
     (flags || []).forEach((f, i) => {
       const score = scores ? scores[i] : f.score;
+      const who = takenBy ? takenBy[i] : f.taken;
       const p = D.center(view, f), s = view.size, k = Math.min(1, score / f.need);
       ctx.save();
+      if (who) {
+        const col = (colorOf && colorOf(who)) || '#2f7fd1';
+        const px = p.x + s * 0.42, top = p.y - s * 0.72, foot = p.y + s * 0.05;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#5a4a3a';
+        ctx.lineWidth = Math.max(1.5, s * 0.06);
+        ctx.beginPath(); ctx.moveTo(px, foot); ctx.lineTo(px, top); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(px, top); ctx.lineTo(px + s * 0.42, top + s * 0.14); ctx.lineTo(px, top + s * 0.3);
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,.8)';
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
       ringPath(ctx, p.x, p.y, s * 0.78);
       ctx.fillStyle = k >= 1 ? 'rgba(196,82,74,.35)' : 'rgba(196,82,74,.1)';
       ctx.fill();

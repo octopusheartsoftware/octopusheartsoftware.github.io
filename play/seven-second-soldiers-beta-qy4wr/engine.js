@@ -100,7 +100,7 @@
     return {
       id: data.id, name: data.name, biome: data.biome || 'yard', w, h, hexes, deploy,
       enemies: data.enemies || [], objectives: data.objectives || [], showsOff: data.showsOff || null,
-      squadStart: data.squadStart || null,
+      squadStart: data.squadStart || null, rampTops: data.rampTops || {},
     };
   };
 
@@ -110,9 +110,14 @@
   // A level may have an enemy flag: {"type": "enemyFlag", "at": [c, r], "need": 14}. Every second
   // an enemy stands on it at the end of the second, the flag fills by one; when it is full the
   // level is lost that second. Each game keeps its own copy of the flags' scores.
+  // Grabbing (Michael, Dec 11, 2026): one of your soldiers standing on a flag at the end of a second
+  // takes it. It is out of play for the rest of the level (it can no longer fill, and the Tactician
+  // goes back to rushing), and it pays "pay" credits however the level ends.
   R.flagsFor = (level) => level.objectives.filter((o) => o.type === 'enemyFlag')
-    .map((o) => ({ c: o.at[0], r: o.at[1], need: o.need || 14, score: 0 }));
+    .map((o) => ({ c: o.at[0], r: o.at[1], need: o.need || 14, score: 0, pay: o.pay || 0, taken: null }));
   R.flagFull = (flags) => (flags || []).some((f) => f.score >= f.need);
+  // Flags still in play: neither full nor taken.
+  R.openFlags = (flags) => (flags || []).filter((f) => f.score < f.need && !f.taken);
 
   // Can anyone stand here at all? (Not off the map, not inside a building or a cover object.)
   R.standable = (level, h) => {
@@ -120,12 +125,33 @@
     return !!g && (g.kind === 'open' || g.kind === 'ramp');
   };
 
-  // One step from a to b, ignoring other soldiers. High ground is only reached from a ramp or other high ground.
+  // Ramps are one-way staircases (Michael, Dec 11, 2026): each climbs from its foot (a low hex) to
+  // its top (one high hex), and those are the only two ways on or off it. A level names each ramp's
+  // top in "rampTops": {"c,r": [c, r]}; without one, the first high neighbour up-left, up-right,
+  // left, right, down-right or down-left is taken. The foot is the hex straight opposite the top.
+  // dir: the top's direction from the ramp (0..5 = right, down-right, down-left, left, up-left, up-right).
+  R.rampEnds = (level, h) => {
+    level._ramps = level._ramps || {};
+    const k = Hex.key(h);
+    if (level._ramps[k]) return level._ramps[k];
+    const ns = Hex.neighbors(h);
+    const set = level.rampTops && level.rampTops[k];
+    let dir = set ? ns.findIndex((n) => n.c === set[0] && n.r === set[1]) : -1;
+    if (dir < 0) dir = [4, 5, 3, 0, 1, 2].find((i) => { const g = R.ground(level, ns[i]); return g && g.height > 0; });
+    if (dir === undefined || dir < 0) return (level._ramps[k] = { top: null, foot: null, dir: -1 });
+    return (level._ramps[k] = { top: ns[dir], foot: ns[(dir + 3) % 6], dir });
+  };
+
+  // One step from a to b, ignoring other soldiers. Between two ramps, or onto or off a ramp, only
+  // its foot and top connect; otherwise only hexes of the same height do (so high ground is
+  // reached only by a ramp's top or other high ground).
   R.canStep = (level, a, b) => {
     if (!Hex.isNeighbor(a, b) || !R.standable(level, b)) return false;
     const ga = R.ground(level, a), gb = R.ground(level, b);
-    if (ga.height === gb.height) return true;
-    return ga.kind === 'ramp' || gb.kind === 'ramp';
+    const end = (ramp, other) => { const e = R.rampEnds(level, ramp); return Hex.same(other, e.top) || Hex.same(other, e.foot); };
+    if (ga.kind === 'ramp') return end(a, b);
+    if (gb.kind === 'ramp') return end(b, a);
+    return ga.height === gb.height;
   };
 
   // ---------- Units ----------
@@ -427,15 +453,35 @@
     return best.plan;
   };
 
+  // Can someone walk from a to b at all (ground only, ignoring everyone)?
+  R.canReach = (level, a, b) => {
+    const seen = new Set([Hex.key(a)]);
+    let front = [a];
+    while (front.length) {
+      if (front.some((h) => Hex.same(h, b))) return true;
+      const next = [];
+      front.forEach((h) => Hex.neighbors(h).forEach((n) => {
+        if (seen.has(Hex.key(n)) || !R.canStep(level, h, n)) return;
+        seen.add(Hex.key(n));
+        next.push(n);
+      }));
+      front = next;
+    }
+    return false;
+  };
+
   // If the level's Tactician has fallen and a flag is still open, the living enemy nearest the flag
   // takes over (marked as promoted so its icon can say so). Without this one kill turns a flag
-  // level back into a level about waiting.
-  R.promoteTactician = (enemies, flags) => {
-    const open = (flags || []).filter((f) => f.score < f.need);
+  // level back into a level about waiting. An enemy that cannot walk to the flag (stuck on a hill
+  // with no ramp) is never picked. Without a level, everyone counts as able to get there.
+  R.promoteTactician = (enemies, flags, level) => {
+    const open = R.openFlags(flags);
     const alive = enemies.filter((e) => e.health > 0);
     if (!open.length || !alive.length || alive.some((e) => e.habit === 'tactician')) return null;
+    const able = level ? alive.filter((e) => open.some((f) => R.canReach(level, e.pos, f))) : alive;
+    if (!able.length) return null;
     const near = (e) => Math.min(...open.map((f) => Hex.distance(e.pos, f)));
-    const pick = alive.slice().sort((a, b) => near(a) - near(b) || a.id.localeCompare(b.id))[0];
+    const pick = able.slice().sort((a, b) => near(a) - near(b) || a.id.localeCompare(b.id))[0];
     pick.habit = 'tactician';
     pick.promoted = true;
     return pick;
@@ -446,7 +492,7 @@
   // rusher. Returns {id: goal hex or null if it should stay where it is}.
   R.tacticianGoals = (level, enemies, squad, flags) => {
     const out = {};
-    const open = (flags || []).filter((f) => f.score < f.need);
+    const open = R.openFlags(flags);
     const you = (squad || []).filter((u) => u.health > 0);
     const alive = enemies.filter((e) => e.health > 0);
     const taken = new Set(alive.concat(you).map((u) => Hex.key(u.pos)));
@@ -467,8 +513,8 @@
 
   R.enemyPlans = (level, enemies, squad, flags) => {
     const plans = {};
-    R.promoteTactician(enemies, flags);
-    const open = (flags || []).some((f) => f.score < f.need);
+    R.promoteTactician(enemies, flags, level);
+    const open = R.openFlags(flags).length > 0;
     const alive = enemies.filter((e) => e.health > 0);
     alive.forEach((e) => { plans[e.id] = []; });
     alive.forEach((e) => {
@@ -566,6 +612,7 @@
   // Units are changed in place to where (and how) they end up.
   //   flagAt:       the second a flag filled (the level is lost then; later seconds are empty)
   //   flagScores[0..7]: each flag's score at the end of that second (only with flags)
+  //   flagTaken[0..7]:  for each flag, the id of the soldier who took it by the end of that second, or null
   R.playTurn = (level, units, plans, seed, flags) => {
     const roll = R.dice(seed === undefined ? 1 : seed);
     const cast = units.filter((u) => u.health > 0);
@@ -583,10 +630,11 @@
     const startPos = {};
     cast.forEach((u) => { startPos[u.id] = u.pos; });
     const flagScores = flags && flags.length ? [flags.map((f) => f.score)] : null;
+    const flagTaken = flagScores ? [flags.map((f) => f.taken)] : null;
     let flagAt = null;
 
     for (let t = 1; t <= SECONDS; t++) {
-      if (flagAt) { shots.push([]); frames.push(snap()); flagScores.push(flags.map((f) => f.score)); continue; }
+      if (flagAt) { shots.push([]); frames.push(snap()); flagScores.push(flags.map((f) => f.score)); flagTaken.push(flags.map((f) => f.taken)); continue; }
       // 1. Move.
       const wants = {};
       cast.forEach((u) => {
@@ -630,20 +678,23 @@
       shots.push(these);
       frames.push(snap());
 
-      // 6. Flags: an enemy still standing on a flag scores it a second.
+      // 6. Flags: one of yours still standing on a flag takes it; an enemy still standing on one
+      // scores it a second.
       if (flagScores) {
         flags.forEach((f, i) => {
-          if (f.score >= f.need) return;
-          const on = cast.find((u) => u.side === 'enemy' && u.health > 0 && u.pos.c === f.c && u.pos.r === f.r);
+          if (f.score >= f.need || f.taken) return;
+          const on = cast.find((u) => u.health > 0 && u.pos.c === f.c && u.pos.r === f.r);
           if (!on) return;
+          if (on.side === 'you') { f.taken = on.id; events.push({ t, id: on.id, kind: 'grab', flag: i }); return; }
           f.score++;
           if (f.score >= f.need) { flagAt = t; events.push({ t, id: on.id, kind: 'flag', flag: i }); }
         });
         flagScores.push(flags.map((f) => f.score));
+        flagTaken.push(flags.map((f) => f.taken));
       }
     }
     cast.forEach((u) => { u.stopped = false; });
-    return { frames, shots, events, stats, flagAt, flagScores };
+    return { frames, shots, events, stats, flagAt, flagScores, flagTaken };
   };
 
   // Is the level over? 'won' when every enemy is down, 'lost' when every soldier is down, else null.
