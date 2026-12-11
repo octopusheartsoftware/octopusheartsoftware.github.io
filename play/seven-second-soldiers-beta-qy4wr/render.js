@@ -439,7 +439,8 @@
 
   // A small tag beside an enemy: the selected soldier's chance per bullet against it, in that
   // soldier's colour, with a shield when cover protects the enemy and a dashed edge at long range.
-  D.chanceTag = (ctx, view, x, y, hc, color) => {
+  // aimed: the enemy this soldier would actually fire at, drawn filled in its colour.
+  D.chanceTag = (ctx, view, x, y, hc, color, aimed) => {
     const s = view.size, h = Math.max(13, s * 0.36);
     const text = Math.round(hc.chance * 100) + '%';
     ctx.save();
@@ -449,15 +450,15 @@
     const left = x + s * 0.42, top = y - s * 0.62;
     ctx.beginPath();
     ctx.roundRect(left, top, w, h, h / 2);
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = aimed ? color : '#fff';
     ctx.fill();
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = aimed ? shade(color, -35) : color;
     ctx.lineWidth = Math.max(1.5, h * 0.12);
     if (hc.long) ctx.setLineDash([h * 0.22, h * 0.16]);
     ctx.stroke();
     ctx.setLineDash([]);
-    if (hc.cover) miniShield(ctx, left + h * 0.5, top + h / 2, h * 0.32, '#7f6338');
-    ctx.fillStyle = shade(color, -40);
+    if (hc.cover) miniShield(ctx, left + h * 0.5, top + h / 2, h * 0.32, aimed ? '#fff' : '#7f6338');
+    ctx.fillStyle = aimed ? '#fff' : shade(color, -40);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, left + h * 0.3 + shieldW, top + h / 2 + 1);

@@ -102,7 +102,7 @@
       id: o.id || ('u' + nextId++), side: o.side, pos: { c: o.pos.c, r: o.pos.r },
       weapon: o.weapon || 'pistol', armor: o.armor || 0, habit: o.habit || null,
       loop: o.loop ? o.loop.map((p) => ({ c: p[0] !== undefined ? p[0] : p.c, r: p[1] !== undefined ? p[1] : p.r })) : null,
-      color: o.color || null, shape: o.shape || null,
+      color: o.color || null, shape: o.shape || null, aim: R.AIMS.includes(o.aim) ? o.aim : 'easy',
       still: 2, // everyone starts a level settled
     };
     u.health = R.maxHealth(u);
@@ -160,6 +160,10 @@
   };
 
   // Who a unit shoots: best chance; then the most wounded; then the nearest; then the leftmost.
+  // A soldier's target choice (Michael's idea, #478): 'easy' fires at the best hit chance,
+  // 'wounded' at the enemy with the least health left, 'near' at the closest. Only enemies it can
+  // see and reach count, so a choice never stops it firing; ties fall back to the easiest shot.
+  R.AIMS = ['easy', 'wounded', 'near'];
   R.pickTarget = (level, s, foes) => {
     let best = null;
     foes.forEach((t) => {
@@ -168,7 +172,9 @@
       if (!hc) return;
       const c = { t, hc };
       if (!best) { best = c; return; }
-      const k = (x) => [-x.hc.chance, x.t.health, x.hc.distance, x.t.pos.c, x.t.pos.r];
+      const easy = (x) => [-x.hc.chance, x.t.health, x.hc.distance, x.t.pos.c, x.t.pos.r];
+      const k = (x) => (s.aim === 'wounded' ? [x.t.health].concat(easy(x))
+        : s.aim === 'near' ? [x.hc.distance].concat(easy(x)) : easy(x));
       const ka = k(c), kb = k(best);
       for (let i = 0; i < ka.length; i++) {
         if (Math.abs(ka[i] - kb[i]) > 1e-9) { if (ka[i] < kb[i]) best = c; return; }

@@ -55,7 +55,7 @@
     refreshPanels();
   };
 
-  const kitOf = (n) => ({ weapon: S.run.roster[n].weapon, armor: S.run.roster[n].armor });
+  const kitOf = (n) => ({ weapon: S.run.roster[n].weapon, armor: S.run.roster[n].armor, aim: S.run.roster[n].aim || 'easy' });
   // After buying or selling, the soldiers on the map wear their new kit.
   const refitSquad = () => S.squad.forEach((u, n) => { Object.assign(u, kitOf(n)); u.health = R.maxHealth(u); });
   const saveRun = () => { if (!S.unlockAll) C.save(localStorage, S.run); };
@@ -571,11 +571,12 @@
       while (k > 0 && Hex.same(R.posAt(sel, plan, k), R.posAt(sel, plan, k - 1))) { still++; k--; }
       if (k === 0) still += sel.still;
       const shooter = Object.assign({}, sel, { still });
+      const pick = R.pickTarget(S.level, Object.assign({}, shooter, { pos: from }), liveEnemies());
       liveEnemies().forEach((e) => {
         const hc = R.hitChance(S.level, shooter, e, from, e.pos);
         if (!hc) return;
         const p = D.center(S.view, e.pos);
-        D.chanceTag(ctx, S.view, p.x, p.y, hc, sel.color);
+        D.chanceTag(ctx, S.view, p.x, p.y, hc, sel.color, pick && pick.t.id === e.id);
       });
     }
     if (S.flash && !D.refusal(ctx, S.view, S.flash, now)) S.flash = null;
@@ -591,6 +592,21 @@
   };
   const BOOT = '<svg viewBox="0 0 16 16"><path d="M5 2h4v7l4 2v3H3V9z" fill="currentColor"/></svg>';
   const TARGET = '<svg viewBox="0 0 16 16" width="11" height="11"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
+  // The target choice on each card: tap to cycle Easiest, Wounded, Nearest.
+  const AIM_LOOK = {
+    easy: ['Easiest', 'Fires at the enemy it is most likely to hit', '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>'],
+    wounded: ['Wounded', 'Fires at the enemy with the least health left', '<svg viewBox="0 0 16 16"><path d="M8 14s-5.5-3.4-5.5-7.2A3 3 0 0 1 8 5a3 3 0 0 1 5.5 1.8C13.5 10.6 8 14 8 14z" fill="currentColor"/><path d="M8.6 5.3 7 8.4l2 1-1.4 3" fill="none" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>'],
+    near: ['Nearest', 'Fires at the closest enemy', '<svg viewBox="0 0 16 16"><circle cx="4" cy="11" r="2.4" fill="currentColor"/><circle cx="12" cy="5" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 9l3.5-2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'],
+  };
+  const cycleAim = (u) => {
+    if (S.play || S.over || S.phase === 'equip' || !up(u)) return;
+    u.aim = R.AIMS[(R.AIMS.indexOf(u.aim) + 1) % R.AIMS.length];
+    const n = S.squad.indexOf(u);
+    if (n >= 0) S.run.roster[n].aim = u.aim;
+    saveRun();
+    Snd.play('tap');
+    refreshPanels();
+  };
   const HURT = '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M8 14s-5.5-3.4-5.5-7.2A3 3 0 0 1 8 5a3 3 0 0 1 5.5 1.8C13.5 10.6 8 14 8 14z" fill="currentColor"/></svg>';
   const hitLine = (id) => {
     const st = S.stats && S.stats[id];
@@ -622,8 +638,12 @@
         '<span class="row"><svg class="badge" viewBox="0 0 16 16" fill="#fff" stroke="' + u.color + '" stroke-width="2.4">' + SHAPES[u.shape] + '</svg>' +
         '<span class="nm">' + R.unitName(u) + '</span></span>' +
         '<span class="strip">' + cells + '</span>' +
-        (up(u) ? '<span class="moves' + (left <= 0 ? ' none' : '') + '">' + BOOT + left + hitLine(u.id) + '</span>' : '<span class="moves">Down</span>');
-      card.addEventListener('click', () => select(u.id));
+        (up(u) ? '<span class="moves' + (left <= 0 ? ' none' : '') + '">' + BOOT + left + hitLine(u.id) + '</span>' : '<span class="moves">Down</span>') +
+        (up(u) ? '<span class="aim" role="button" title="' + AIM_LOOK[u.aim][1] + ' (tap to change)">' + AIM_LOOK[u.aim][2] + AIM_LOOK[u.aim][0] + '</span>' : '');
+      card.addEventListener('click', (ev) => {
+        select(u.id);
+        if (ev.target.closest('.aim')) cycleAim(u);
+      });
       squad.appendChild(card);
     });
 
