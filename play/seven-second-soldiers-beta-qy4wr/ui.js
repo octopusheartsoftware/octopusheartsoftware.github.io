@@ -1,0 +1,886 @@
+// The screen: tapping out orders, the seconds slider, the squad cards, playback, replay and the result.
+(function () {
+  const Hex = window.Hex, R = window.Rules, D = window.Draw, C = window.Campaign;
+
+  // The four soldiers' looks. Their kit comes from the run (bought on the gear screen).
+  const SQUAD = [
+    { id: 'blue', color: '#2f7fd1', shape: 'circle' },
+    { id: 'orange', color: '#e07a1f', shape: 'triangle' },
+    { id: 'purple', color: '#8c5bd0', shape: 'square' },
+    { id: 'yellow', color: '#c99a12', shape: 'diamond' },
+  ];
+  const START = [[1, 9], [3, 9], [5, 9], [3, 10]];
+
+  const S = {
+    levelData: [], index: 0, level: null, squad: [], enemies: [], plans: {},
+    phase: 'equip', run: null, unlockAll: false, result: null,
+    selected: 'blue', scrub: 0, play: null, last: null, stats: null, trails: null,
+    flash: null, cut: new Set(), enemyCard: null, view: null, turn: 0, over: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('map'), ctx = canvas.getContext('2d');
+  const up = (u) => u.health > 0;
+  const liveSquad = () => S.squad.filter(up);
+  const liveEnemies = () => S.enemies.filter(up);
+
+  // ---------- Setting up a level ----------
+
+  const startLevel = (i) => {
+    S.index = i;
+    S.level = R.loadLevel(S.levelData[i]);
+    S.enemies = R.enemiesFor(S.level);
+    S.squad = SQUAD.map((k, n) => R.makeUnit(Object.assign({ side: 'you', pos: { c: START[n][0], r: START[n][1] } }, kitOf(n), k)));
+    S.phase = 'equip';
+    S.result = null;
+    S.run.level = S.level.id;
+    saveRun();
+    S.plans = {};
+    S.squad.forEach((u) => { S.plans[u.id] = []; });
+    S.selected = 'blue';
+    S.scrub = 0;
+    S.trails = null;
+    S.play = null;
+    S.last = null;
+    S.stats = null;
+    S.turn = 0;
+    S.over = null;
+    S.focus = null;
+    S.taken = null;
+    S.cut.clear();
+    hideEnemy();
+    $('result').hidden = true;
+    $('level-name').innerHTML = (i + 1) + ' &middot; ' + S.level.name;
+    resize();
+    refreshPanels();
+  };
+
+  const kitOf = (n) => ({ weapon: S.run.roster[n].weapon, armor: S.run.roster[n].armor });
+  // After buying or selling, the soldiers on the map wear their new kit.
+  const refitSquad = () => S.squad.forEach((u, n) => { Object.assign(u, kitOf(n)); u.health = R.maxHealth(u); });
+  const saveRun = () => { if (!S.unlockAll) C.save(localStorage, S.run); };
+  const maxIndex = () => (S.unlockAll ? 4 : C.unlocked(S.run) - 1);
+  const isDeploy = (h) => S.level.deploy.some((d) => Hex.same(d, h));
+
+  // The level as it stands, kept on the device after every turn so closing the page loses nothing.
+  const snapshot = () => ({
+    id: S.level.id, turn: S.turn,
+    squad: S.squad.map((u) => ({ pos: u.pos, health: u.health, still: u.still })),
+    enemies: S.enemies.map((u) => ({ pos: u.pos, health: u.health, still: u.still })),
+  });
+  const resumeLevel = () => {
+    const L = S.run.inLevel;
+    const i = S.levelData.findIndex((d) => d.id === L.id);
+    if (i < 0) { S.run.inLevel = null; return false; }
+    startLevel(i);
+    L.squad.forEach((x, n) => Object.assign(S.squad[n], { pos: x.pos, health: x.health, still: x.still }));
+    L.enemies.forEach((x, n) => Object.assign(S.enemies[n], { pos: x.pos, health: x.health, still: x.still }));
+    S.turn = L.turn;
+    S.phase = 'battle';
+    const first = liveSquad()[0];
+    if (first) S.selected = first.id;
+    refreshPanels();
+    return true;
+  };
+
+  const toDeploy = () => { if (S.phase !== 'equip') return; S.phase = 'deploy'; hideEnemy(); refreshPanels(); };
+  const toEquip = () => { if (S.phase !== 'deploy') return; S.phase = 'equip'; refreshPanels(); };
+  const beginBattle = () => {
+    if (S.phase !== 'deploy') return;
+    S.phase = 'battle';
+    S.run.inLevel = snapshot();
+    saveRun();
+    refreshPanels();
+  };
+  // The level is over: settle the run (rewards, lost gear) and show what happened.
+  const endLevel = (how) => {
+    S.over = how;
+    Snd.play(how === 'won' ? 'won' : 'lost');
+    S.result = C.finish(S.run, S.levelData[S.index], how, S.squad, S.level.deploy, S.enemies);
+    saveRun();
+    showResult();
+    refreshPanels();
+  };
+  let retreatArmed = 0;
+  const retreat = () => {
+    if (S.phase !== 'battle' || S.play || S.over) return;
+    if (performance.now() - retreatArmed > 3000) { retreatArmed = performance.now(); refreshPanels(); setTimeout(refreshPanels, 3100); return; }
+    retreatArmed = 0;
+    endLevel('retreat');
+  };
+
+  const unitById = (id) => S.squad.find((u) => u.id === id) || S.enemies.find((u) => u.id === id);
+
+  // ---------- Orders ----------
+
+  const refuse = (hex, result) => {
+    const f = { at: performance.now(), hex };
+    if (result && result.ids && result.ids.length) {
+      const friend = unitById(result.ids[0]);
+      if (friend && friend.side === 'you') {
+        f.friendHex = R.posAt(friend, S.plans[friend.id], result.t);
+        f.t = result.t;
+      }
+    }
+    if (result && (result.reason === 'moves' || result.reason === 'full')) {
+      const card = document.querySelector('.card[data-id="' + S.selected + '"]');
+      if (card) { card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); }
+    }
+    S.flash = f;
+  };
+
+  const tapHex = (h) => {
+    if (S.play || S.over) return;
+    const enemy = liveEnemies().find((e) => Hex.same(e.pos, h));
+    if (enemy) { showEnemy(enemy); return; }
+    hideEnemy();
+    if (S.phase === 'equip') return;
+    if (S.phase === 'deploy') {
+      // Tap a soldier to pick it, then a green start hex to put it there.
+      const who = S.squad.find((u) => Hex.same(u.pos, h));
+      if (who) { select(who.id); return; }
+      if (isDeploy(h)) { unitById(S.selected).pos = { c: h.c, r: h.r }; refreshPanels(); }
+      return;
+    }
+
+    const friend = liveSquad().find((u) => Hex.same(u.pos, h));
+    if (friend && friend.id !== S.selected) { select(friend.id); return; }
+
+    const u = unitById(S.selected);
+    if (!u || !up(u)) return;
+    const plan = S.plans[u.id];
+    const end = R.posAt(u, plan, plan.length);
+    let result;
+    if (Hex.same(end, h) || Hex.isNeighbor(end, h)) {
+      result = R.addStep(S.level, liveSquad(), S.plans, u.id, h, liveEnemies());
+    } else {
+      const route = R.route(S.level, liveSquad(), S.plans, u.id, h, liveEnemies());
+      result = route ? { ok: true, plan: route } : { ok: false, reason: 'far' };
+    }
+    if (result.ok) {
+      S.plans[u.id] = result.plan;
+      S.cut.delete(u.id);
+    } else {
+      refuse(h, result);
+    }
+    refreshPanels();
+  };
+
+  const select = (id) => {
+    const u = unitById(id);
+    if (!u || !up(u)) return;
+    S.selected = id;
+    refreshPanels();
+  };
+
+  const undo = () => {
+    if (S.play || S.over) return;
+    const plan = S.plans[S.selected];
+    if (!plan || !plan.length) return;
+    S.plans[S.selected] = plan.slice(0, -1);
+    afterEdit();
+  };
+
+  const clear = () => {
+    if (S.play || S.over) return;
+    S.plans[S.selected] = [];
+    afterEdit();
+  };
+
+  // After an Undo or Clear, a friend's plan may now walk into someone: cut it there and mark it "!".
+  const afterEdit = () => {
+    S.cut.delete(S.selected);
+    R.repair(liveSquad(), S.plans, S.selected).forEach((id) => S.cut.add(id));
+    refreshPanels();
+  };
+
+  // ---------- Playback ----------
+
+  // Everything playback draws comes from the stored result, so a replay looks exactly the same.
+  // A steady "random" number from a few integers, so a replay draws the same bullets the same way.
+  const rnd = (a, b, c) => { const n = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return n - Math.floor(n); };
+
+  // The sandbag hex that protects the target from this shooter (null for cover from a hill).
+  const coverHex = (from, to) => {
+    for (const nudge of [1, -1]) {
+      const line = Hex.line(from, to, nudge).slice(1, -1);
+      const h = line.find((x) => { const g = R.ground(S.level, x); return g && g.kind === 'cover' && Hex.isNeighbor(x, to) && !Hex.isNeighbor(x, from); });
+      if (h) return h;
+    }
+    return null;
+  };
+
+  // Turn the turn's shots into a timetable of single bullets. The rules are unchanged: this only
+  // spreads the drawing out so the eye can follow it. Each game second gets a moment for movement,
+  // then half a real second per shot (alternating sides), so busy seconds simply take longer.
+  // All times here are real seconds from the start of playback.
+  const MOVE = 0.45, SHOT_GAP = 0.5, END = 0.35, FLIGHT = 0.14, BULLET_GAP = 0.06, TAIL = 0.5;
+  const buildTimeline = (res) => {
+    const list = [], sched = [null];
+    let clock = 0;
+    for (let t = 1; t <= R.SECONDS; t++) {
+      const shots = res.shots[t] || [];
+      const mine = shots.filter((s) => unitById(s.from).side === 'you'), theirs = shots.filter((s) => unitById(s.from).side !== 'you');
+      const merged = [];
+      for (let i = 0; i < Math.max(mine.length, theirs.length); i++) {
+        if (mine[i]) merged.push(mine[i]);
+        if (theirs[i]) merged.push(theirs[i]);
+      }
+      const dur = MOVE + merged.length * SHOT_GAP + END;
+      sched.push({ start: clock, dur });
+      merged.forEach((s, i) => {
+        const fire = clock + MOVE + i * SHOT_GAP;
+        const fromHex = res.frames[t][s.from], toHex = res.frames[t][s.to];
+        const order = Array.from({ length: s.bullets }, (_, j) => j).sort((a, b) => rnd(t, i, a) - rnd(t, i, b));
+        const hits = new Set(order.slice(0, s.hits));
+        // Of the misses, the share that cover caused hits the sandbags; the rest fly past.
+        const base = s.cover ? s.chance / R.COVER : s.chance;
+        const pBag = s.cover ? (base - s.chance) / (1 - s.chance) : 0;
+        const bag = s.cover ? coverHex(fromHex, toHex) : null;
+        for (let j = 0; j < s.bullets; j++) {
+          const launch = fire + j * BULLET_GAP;
+          const kind = hits.has(j) ? 'hit' : (s.cover && rnd(t, i, j + 9) < pBag ? 'bag' : 'past');
+          list.push({ t, from: s.from, to: s.to, fromHex, toHex, bag, launch, arrive: launch + FLIGHT, kind, cover: s.cover, salt: t * 31 + i * 7 + j });
+        }
+      });
+      clock += dur;
+    }
+    return { bullets: list, sched, total: clock };
+  };
+
+  const startPlayback = (res, live) => {
+    S.play = Object.assign({ res, live, elapsed: 0, paused: false, prev: performance.now(), pos: {} }, buildTimeline(res));
+    S.scrub = 0;
+    hideEnemy();
+    refreshPanels();
+  };
+
+  const go = () => {
+    if (S.phase === 'deploy') { beginBattle(); return; }
+    if (S.phase !== 'battle') return;
+    if (S.play) { togglePause(); return; }
+    if (S.over) return;
+    const enemyPlans = R.enemyPlans(S.level, liveEnemies(), liveSquad());
+    const cast = liveSquad().concat(liveEnemies());
+    const seed = Math.floor(Math.random() * 1e9);
+    const res = R.playTurn(S.level, cast, Object.assign({}, enemyPlans, S.plans), seed);
+    res.seed = seed;
+    S.turn++;
+    Snd.play('go');
+    startPlayback(res, true);
+  };
+
+  const replay = () => {
+    if (S.play || !S.last) return;
+    $('result').hidden = true;
+    startPlayback(S.last, false);
+  };
+
+  const togglePause = () => {
+    if (!S.play) return;
+    S.play.paused = !S.play.paused;
+    S.play.prev = performance.now();
+    refreshPanels();
+  };
+
+  const finishPlay = () => {
+    const p = S.play;
+    S.play = null;
+    if (p.live) {
+      S.last = p.res;
+      S.stats = p.res.stats;
+      S.taken = {};
+      p.res.shots.flat().forEach((s) => { S.taken[s.to] = (S.taken[s.to] || 0) + s.hits; });
+      S.trails = p.res.frames;
+      S.squad.forEach((u) => { S.plans[u.id] = []; });
+      S.cut.clear();
+      if (!up(unitById(S.selected))) {
+        const next = liveSquad()[0];
+        if (next) S.selected = next.id;
+      }
+      const out = R.outcome(S.squad.concat(S.enemies));
+      if (out) { endLevel(out); return; }
+      S.run.inLevel = snapshot();
+      saveRun();
+    }
+    if (S.over) showResult();
+    refreshPanels();
+  };
+
+  const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+  const clamp01 = (k) => Math.max(0, Math.min(1, k));
+
+  // Where a unit is drawn during playback, between whole seconds.
+  const playPos = (res, id, tau) => {
+    const f = res.frames;
+    const k = Math.min(6, Math.floor(tau)), frac = Math.min(1, tau - k);
+    const a = f[k][id], b = f[k + 1][id];
+    const pa = D.center(S.view, a), pb = D.center(S.view, b);
+    const e = ease(Math.min(1, frac / 0.5));
+    let x = pa.x + (pb.x - pa.x) * e, y = pa.y + (pb.y - pa.y) * e;
+    const ev = res.events.find((v) => v.kind === 'blocked' && v.id === id && v.t === k + 1);
+    if (ev && ev.toward) {
+      const pt = D.center(S.view, ev.toward), bump = Math.sin(Math.min(1, frac / 0.4) * Math.PI) * 0.28;
+      x += (pt.x - x) * bump;
+      y += (pt.y - y) * bump;
+    }
+    const stopped = res.events.some((v) => v.kind === 'blocked' && v.id === id && v.t <= k + 1);
+    return { x, y, stopped };
+  };
+
+  const defaultFacing = (u) => (u.side === 'enemy' ? Math.PI / 2 : -Math.PI / 2);
+  const angle = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+
+  const drawPlayback = (w, now) => {
+    const p = S.play, res = p.res;
+    if (!p.paused) p.elapsed += Math.max(0, now - p.prev) * (S.fast ? 3 : 1); // the first frame can be stamped a moment before Go
+    p.prev = now;
+    const r = Math.min(p.total + TAIL, p.elapsed / 1000);   // real seconds into playback
+    let sec = 7;
+    for (let t = 1; t <= 7; t++) if (r < p.sched[t].start + p.sched[t].dur) { sec = t; break; }
+    const slot = p.sched[sec];
+    const frac = clamp01((r - slot.start) / slot.dur);
+    // Movement takes the first moment of each second; playPos works in game time, moving by its 0.5 mark.
+    const tau = (sec - 1) + 0.5 * clamp01((r - slot.start) / MOVE) + (r >= slot.start + slot.dur ? 0.5 : 0);
+    const castIds = Object.keys(res.frames[0]);
+
+    D.trails(ctx, S.view, res.frames.slice(0, Math.min(8, sec + 1)), S.squad.concat(S.enemies));
+
+    // Anyone already down before this turn stays as a helmet.
+    S.squad.concat(S.enemies).forEach((u) => {
+      if (castIds.includes(u.id)) return;
+      const c = D.center(S.view, u.pos);
+      D.helmet(ctx, S.view, c.x, c.y, u.side);
+    });
+
+    const pos = {};
+    castIds.forEach((id) => { pos[id] = playPos(res, id, Math.min(7, tau)); });
+    const fellAt = {};
+    res.events.forEach((e) => { if (e.kind === 'fell') fellAt[e.id] = e.t; });
+    const shotsNow = res.shots[sec] || [];
+
+    const bullets = p.bullets;
+    const colorOf = (id) => { const u = unitById(id); return u.side === 'enemy' ? '#c4524a' : u.color; };
+    const focus = S.focus && castIds.includes(S.focus) ? S.focus : null;
+    const lit = (b) => (!focus || b.from === focus || b.to === focus ? 1 : 0.12);
+    const FALL_LEN = 0.4;
+    // Sounds for whatever happened since the last frame.
+    const was = p.heard === undefined ? -1 : p.heard;
+    if (r > was) {
+      const inside = (x) => x > was && x <= r;
+      bullets.forEach((b) => {
+        if (inside(b.launch)) Snd.play('shot');
+        if (inside(b.arrive)) { if (b.kind !== 'past') Snd.play(b.kind); }
+      });
+      Object.keys(fellAt).forEach((id) => { if (inside(p.sched[fellAt[id]].start + p.sched[fellAt[id]].dur - END * 0.6)) Snd.play('fall'); });
+      p.heard = r;
+    }
+    // A soldier falls just after the last bullet of its second has landed.
+    const fallState = (id) => {
+      const t = fellAt[id];
+      if (!t) return null;
+      const at = p.sched[t].start + p.sched[t].dur - END * 0.6;
+      if (r < at) return null;
+      return clamp01((r - at) / FALL_LEN);
+    };
+    p.pos = pos;
+
+    // Cones, aimed at whoever each one is shooting this second.
+    castIds.forEach((id) => {
+      const u = unitById(id);
+      if (fallState(id) !== null) return;
+      const shot = shotsNow.find((x) => x.from === id);
+      let a = defaultFacing(u);
+      if (shot && pos[shot.to]) a = angle(pos[id], pos[shot.to]);
+      D.cone(ctx, S.view, pos[id].x, pos[id].y, a, res.frames[sec][id].st, colorOf(id));
+    });
+
+    // Soldiers with health bars. Each bullet that lands takes one segment, which flashes in the
+    // shooter's colour and fades slowly, so the bar shows who did the damage.
+    castIds.forEach((id) => {
+      const u = unitById(id), at = pos[id];
+      const fs = fallState(id);
+      if (fs !== null) {
+        if (fs >= 1) D.helmet(ctx, S.view, at.x, at.y, u.side);
+        else D.soldier(ctx, S.view, u, at.x, at.y, 1, fs);
+        return;
+      }
+      D.soldier(ctx, S.view, u, at.x, at.y);
+      if (focus === id) D.focusRing(ctx, S.view, at.x, at.y, colorOf(id));
+      const landed = bullets.filter((b) => b.to === id && b.kind === 'hit' && b.arrive <= r).sort((a, b) => b.arrive - a.arrive);
+      const hp = Math.max(0, res.frames[0][id].hp - landed.length);
+      const lost = landed.map((b) => ({ color: colorOf(b.from), alpha: clamp01(1 - (r - b.arrive) / 2.2) }));
+      D.pips(ctx, S.view, at.x, at.y, hp, R.maxHealth(u), u.armor * 3, lost);
+      if (at.stopped) D.badge(ctx, at.x + S.view.size * 0.42, at.y - S.view.size * 0.45, S.view.size * 0.2, '#c0564c', '!');
+    });
+
+    // Bullets in flight, and what each one does when it arrives.
+    const s = S.view.size;
+    bullets.forEach((b) => {
+      if (r < b.launch || r > b.arrive + 0.5) return;
+      const a = D.center(S.view, b.fromHex), tc = D.center(S.view, b.toHex);
+      const ang = angle(a, tc), alpha = lit(b);
+      const side = (rnd(b.salt, 3, 5) - 0.5) * s * 0.36;
+      let end;
+      if (b.kind === 'hit') end = { x: tc.x + Math.cos(ang + 1.57) * side * 0.5, y: tc.y + Math.sin(ang + 1.57) * side * 0.5 };
+      else if (b.kind === 'bag') {
+        const c = b.bag ? D.center(S.view, b.bag) : { x: tc.x - Math.cos(ang) * s * 0.5, y: tc.y - Math.sin(ang) * s * 0.5 };
+        end = { x: c.x + Math.cos(ang + 1.57) * side * 0.6, y: c.y + Math.sin(ang + 1.57) * side * 0.6 };
+      } else end = { x: tc.x + Math.cos(ang) * s * 0.75 + Math.cos(ang + 1.57) * side * 1.6, y: tc.y + Math.sin(ang) * s * 0.75 + Math.sin(ang + 1.57) * side * 1.6 };
+      const k = (r - b.launch) / (b.arrive - b.launch);
+      if (k < 1) { D.bullet(ctx, S.view, a.x, a.y, end.x, end.y, k, colorOf(b.from), alpha); return; }
+      const after = (r - b.arrive) / 0.5;
+      if (b.kind === 'hit') D.spark(ctx, S.view, end.x, end.y, after, colorOf(b.from), alpha);
+      else if (b.kind === 'bag') D.sand(ctx, S.view, end.x, end.y, after, alpha, b.salt);
+      else { ctx.save(); ctx.globalAlpha = alpha; D.dust(ctx, S.view, end.x, end.y, ang, after, 1, b.salt); ctx.restore(); }
+    });
+
+    // A shield on anyone cover is protecting right now, and a running "-N" for each second's hits.
+    castIds.forEach((id) => {
+      if (fallState(id) !== null) return;
+      const at = pos[id];
+      let shieldA = 0;
+      bullets.forEach((b) => {
+        if (b.to !== id || !b.cover || r < b.launch) return;
+        const k = r < b.arrive ? 1 : 1 - (r - b.arrive) / 0.5;
+        shieldA = Math.max(shieldA, Math.min(1, k) * lit(b));
+      });
+      D.shield(ctx, S.view, at.x, at.y, shieldA);
+    });
+    [sec - 1, sec].forEach((t) => {
+      castIds.forEach((id) => {
+        const got = bullets.filter((b) => b.t === t && b.to === id && b.kind === 'hit' && b.arrive <= r);
+        if (!got.length || !pos[id]) return;
+        const last = Math.max(...got.map((b) => b.arrive));
+        const k = (r - last) / 0.8;
+        if (k >= 1) return;
+        ctx.save();
+        ctx.globalAlpha = focus && focus !== id && !got.some((b) => b.from === focus) ? 0.15 : 1;
+        D.pop(ctx, S.view, pos[id].x, pos[id].y, Math.max(0.01, k), got.length);
+        ctx.restore();
+      });
+    });
+
+    if (r < p.total) D.countdown(ctx, w / 2, S.view.size * 1.1, S.view.size * 0.75, sec, frac);
+    if (p.paused) drawPaused(w);
+    if (r >= p.total + TAIL) finishPlay();
+  };
+
+  const drawPaused = (w) => {
+    const s = S.view.size;
+    ctx.save();
+    ctx.fillStyle = 'rgba(78,71,56,.85)';
+    const x = w / 2 + s * 1.2, y = S.view.size * 1.1;
+    ctx.fillRect(x, y - s * 0.35, s * 0.22, s * 0.7);
+    ctx.fillRect(x + s * 0.36, y - s * 0.35, s * 0.22, s * 0.7);
+    ctx.restore();
+  };
+
+  // ---------- Drawing ----------
+
+  const resize = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (S.level) S.view = D.layout(S.level, w, h);
+  };
+
+  const frame = (now) => {
+    requestAnimationFrame(frame);
+    if (!S.level || !S.view) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+    D.ground(ctx, S.view, S.level);
+    D.objects(ctx, S.view, S.level);
+    D.loops(ctx, S.view, S.enemies);
+    if (S.phase !== 'battle') D.deployHexes(ctx, S.view, S.level, S.phase === 'deploy');
+
+    if (S.play) { drawPlayback(w, now); return; }
+
+    D.trails(ctx, S.view, S.trails, S.squad.concat(S.enemies));
+    const sel = unitById(S.selected);
+    if (S.scrub > 0 && sel && up(sel)) D.range(ctx, S.view, S.level, sel, R.posAt(sel, S.plans[sel.id], S.scrub));
+    const card = S.enemyCard && unitById(S.enemyCard);
+    if (card && up(card) && S.scrub === 0) {
+      const occupied = new Set(liveSquad().concat(liveEnemies()).map((u) => Hex.key(u.pos)));
+      D.threat(ctx, S.view, S.level, card, occupied);
+    }
+    D.paths(ctx, S.view, liveSquad(), S.plans, S.selected, S.cut);
+    const rushing = R.rusherTargets(S.level, liveEnemies(), liveSquad());
+    if (S.scrub === 0) D.rushLines(ctx, S.view, liveEnemies(), liveSquad(), rushing);
+
+    // The fallen stay as helmets.
+    S.squad.concat(S.enemies).forEach((u) => {
+      if (up(u)) return;
+      const p = D.center(S.view, u.pos);
+      D.helmet(ctx, S.view, p.x, p.y, u.side);
+    });
+
+    // Cones show how well each one would shoot right now, aimed at whoever it would pick.
+    if (S.scrub === 0) {
+      const everyone = liveSquad().concat(liveEnemies());
+      everyone.forEach((u) => {
+        const foes = everyone.filter((x) => x.side !== u.side);
+        const pick = R.pickTarget(S.level, u, foes);
+        const a = D.center(S.view, u.pos);
+        const ang = pick ? angle(a, D.center(S.view, pick.t.pos)) : defaultFacing(u);
+        D.cone(ctx, S.view, a.x, a.y, ang, R.stateOf(u), u.side === 'enemy' ? '#c4524a' : u.color);
+      });
+    }
+
+    liveEnemies().forEach((e) => {
+      const p = D.center(S.view, e.pos);
+      D.soldier(ctx, S.view, e, p.x, p.y, 1, 0, e.habit === 'rusher' && !rushing[e.id]);
+      D.pips(ctx, S.view, p.x, p.y, e.health, R.maxHealth(e), e.armor * 3);
+      if (S.enemyCard === e.id) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, S.view.size * 0.6, 0, Math.PI * 2);
+        ctx.strokeStyle = '#c4524a';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+    });
+    liveSquad().forEach((u) => {
+      const p = D.center(S.view, u.pos);
+      if (u.id === S.selected && S.scrub === 0) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, S.view.size * 0.55, 0, Math.PI * 2);
+        ctx.fillStyle = u.color + '33';
+        ctx.fill();
+      }
+      D.soldier(ctx, S.view, u, p.x, p.y, S.scrub > 0 ? 0.3 : 1);
+      if (S.scrub === 0) D.pips(ctx, S.view, p.x, p.y, u.health, R.maxHealth(u), u.armor * 3);
+    });
+    // Ghosts: where everyone on your side will be at the second picked on the slider.
+    if (S.scrub > 0) {
+      liveSquad().forEach((u) => {
+        const p = D.center(S.view, R.posAt(u, S.plans[u.id], S.scrub));
+        D.soldier(ctx, S.view, u, p.x, p.y, u.id === S.selected ? 0.95 : 0.75);
+      });
+    }
+    // What the selected soldier could shoot: a chance tag on each enemy in reach, from where its
+    // orders end (or from the second picked on the slider), at how still it will be by then.
+    // Enemies are taken where they stand now; the game never guesses where they will be.
+    if (sel && up(sel) && S.phase !== 'equip') {
+      const plan = S.plans[sel.id] || [];
+      const t = S.scrub > 0 ? S.scrub : R.SECONDS;
+      const from = R.posAt(sel, plan, t);
+      let still = 0, k = t;
+      while (k > 0 && Hex.same(R.posAt(sel, plan, k), R.posAt(sel, plan, k - 1))) { still++; k--; }
+      if (k === 0) still += sel.still;
+      const shooter = Object.assign({}, sel, { still });
+      liveEnemies().forEach((e) => {
+        const hc = R.hitChance(S.level, shooter, e, from, e.pos);
+        if (!hc) return;
+        const p = D.center(S.view, e.pos);
+        D.chanceTag(ctx, S.view, p.x, p.y, hc, sel.color);
+      });
+    }
+    if (S.flash && !D.refusal(ctx, S.view, S.flash, now)) S.flash = null;
+  };
+
+  // ---------- Panels ----------
+
+  const SHAPES = {
+    circle: '<circle cx="8" cy="8" r="6"/>',
+    triangle: '<path d="M8 1.5 14.5 13.5h-13z"/>',
+    square: '<rect x="2.2" y="2.2" width="11.6" height="11.6"/>',
+    diamond: '<path d="M8 1 15 8 8 15 1 8z"/>',
+  };
+  const BOOT = '<svg viewBox="0 0 16 16"><path d="M5 2h4v7l4 2v3H3V9z" fill="currentColor"/></svg>';
+  const TARGET = '<svg viewBox="0 0 16 16" width="11" height="11"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
+  const HURT = '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M8 14s-5.5-3.4-5.5-7.2A3 3 0 0 1 8 5a3 3 0 0 1 5.5 1.8C13.5 10.6 8 14 8 14z" fill="currentColor"/></svg>';
+  const hitLine = (id) => {
+    const st = S.stats && S.stats[id];
+    if (!st) return '';
+    let out = '';
+    if (st.fired) out += '<span class="score" title="Bullets that hit, out of bullets fired, last turn">' + TARGET + '<b>' + st.hit + '</b>/' + st.fired + '</span>';
+    const took = S.taken && S.taken[id];
+    if (took) out += '<span class="score hurt" title="Damage taken last turn">' + HURT + '-' + took + '</span>';
+    return out;
+  };
+
+  const refreshPanels = () => {
+    const squad = $('squad');
+    squad.innerHTML = '';
+    S.squad.forEach((u) => {
+      const plan = S.plans[u.id] || [];
+      const card = document.createElement('button');
+      card.className = 'card' + (u.id === S.selected && up(u) ? ' sel' : '') + (up(u) ? '' : ' down');
+      card.dataset.id = u.id;
+      card.style.setProperty('--c', u.color);
+      const used = R.movesUsed(u, plan), left = R.maxMoves(u) - used;
+      let cells = '';
+      for (let t = 1; t <= R.SECONDS; t++) {
+        let k = '';
+        if (t <= plan.length) k = Hex.same(R.posAt(u, plan, t), R.posAt(u, plan, t - 1)) ? 'wait' : 'move';
+        cells += '<span class="cell ' + k + '"></span>';
+      }
+      card.innerHTML =
+        '<span class="row"><svg class="badge" viewBox="0 0 16 16" fill="#fff" stroke="' + u.color + '" stroke-width="2.4">' + SHAPES[u.shape] + '</svg>' +
+        '<span class="nm">' + R.unitName(u) + '</span></span>' +
+        '<span class="strip">' + cells + '</span>' +
+        (up(u) ? '<span class="moves' + (left <= 0 ? ' none' : '') + '">' + BOOT + left + hitLine(u.id) + '</span>' : '<span class="moves">Down</span>');
+      card.addEventListener('click', () => select(u.id));
+      squad.appendChild(card);
+    });
+
+    const track = $('scrub-track');
+    if (!track.dataset.built) {
+      track.innerHTML = '<div class="line"></div><div class="fill"></div>' +
+        Array.from({ length: 8 }, (_, i) => '<div class="stop" data-i="' + i + '">' + i + '</div>').join('');
+      track.dataset.built = '1';
+    }
+    track.querySelectorAll('.stop').forEach((el) => {
+      const i = +el.dataset.i;
+      el.style.left = (i / 7 * 100) + '%';
+      el.classList.toggle('on', i === S.scrub);
+      el.classList.toggle('past', i < S.scrub);
+    });
+    track.querySelector('.fill').style.width = (S.scrub / 7 * 100) + '%';
+
+    const busy = !!S.play;
+    const goBtn = $('go');
+    goBtn.textContent = busy ? (S.play.paused ? 'Resume' : 'Pause') : 'Go!';
+    goBtn.classList.toggle('pause', busy);
+    goBtn.disabled = !busy && !!S.over;
+    const has = (S.plans[S.selected] || []).length > 0;
+    $('undo').disabled = busy || !!S.over || !has;
+    $('clear').disabled = busy || !!S.over || !has;
+    $('replay').disabled = busy || !S.last;
+    // While a turn plays, the small buttons give way to fast forward.
+    ['undo', 'clear', 'replay'].forEach((id) => { $(id).hidden = busy; });
+    $('fast').hidden = !busy;
+    $('fast').classList.toggle('on', !!S.fast);
+    $('fast').setAttribute('aria-pressed', S.fast ? 'true' : 'false');
+
+    // Which panels each stage shows: gear (equip), start spots (deploy), or the fight (battle).
+    const ph = S.phase;
+    $('bank').querySelector('b').textContent = S.run.bank;
+    $('equip').hidden = ph !== 'equip';
+    $('scrub').hidden = ph !== 'battle';
+    $('squad').hidden = ph === 'equip';
+    $('actions').hidden = ph === 'equip';
+    $('prev-level').disabled = ph !== 'equip' || S.index <= 0;
+    $('next-level').disabled = ph !== 'equip' || S.index >= maxIndex();
+    if (ph === 'deploy') {
+      ['undo', 'clear', 'replay', 'fast', 'retreat'].forEach((id) => { $(id).hidden = true; });
+      $('back').hidden = false;
+      goBtn.textContent = 'Start';
+      goBtn.disabled = false;
+    } else if (ph === 'battle') {
+      $('back').hidden = true;
+      $('retreat').hidden = busy || !!S.over;
+      const armed = performance.now() - retreatArmed < 3000;
+      $('retreat').classList.toggle('armed', armed);
+      $('retreat').textContent = armed ? 'Sure?' : 'Retreat';
+    }
+    if (ph === 'equip') renderEquip();
+  };
+
+  // ---------- The gear screen ----------
+  const COIN = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#e3b341" stroke="#a87b16" stroke-width="1.5"/></svg>';
+  const AIM = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  const RISK = '<svg viewBox="0 0 16 16"><path d="M8 1.8 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.8" r="1" fill="currentColor"/></svg>';
+  const GAIN = '<svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const GUNS = {
+    pistol: '<svg viewBox="0 0 60 22"><path d="M22 7h16v5H31l-1 6h-5l1-6h-4z" fill="#3a3a36"/></svg>',
+    rifle: '<svg viewBox="0 0 60 22"><path d="M4 9h40v4H30l-2 6h-5l1-6h-8l-4 5H5l3-5H4z" fill="#3a3a36"/><path d="M44 10h12v2H44z" fill="#3a3a36"/></svg>',
+  };
+  const PLATE = (on) => '<svg viewBox="0 0 16 16"><path d="M8 1.5 14 4v4.5c0 3-2.6 5.2-6 6-3.4-.8-6-3-6-6V4z" fill="' + (on ? '#6f8bb0' : 'none') + '" stroke="' + (on ? '#3f5677' : '#cfc5a6') + '" stroke-width="1.6"/></svg>';
+  const shake = (el) => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
+
+  const renderEquip = () => {
+    const run = S.run, data = S.levelData[S.index];
+    const rw = C.rewardFor(run, data);
+    $('money').innerHTML =
+      '<span class="chip bank" title="Credits in the bank">' + COIN + run.bank + '</span>' +
+      '<span class="chip risk" title="Gear going in: lost if the soldier carrying it falls">' + RISK + 'At risk ' + C.atRisk(run) + '</span>' +
+      '<span class="chip gain" title="Pay for taking down every enemy here (paid however the level ends)">' + AIM + '+' + S.enemies.reduce((s, e) => s + C.killPay(e), 0) + '</span>' +
+      '<span class="chip gain" title="' + (rw.first ? 'First clear' : 'Replay') + ' pays ' + rw.base + (rw.bonus ? '; ' + rw.bonus + ' more if nobody is lost (once)' : '') + '">' + GAIN + '+' + rw.base + (rw.bonus ? ' +' + rw.bonus : '') + '</span>';
+    const kits = $('kits');
+    kits.innerHTML = '';
+    run.roster.forEach((k, n) => {
+      const look = SQUAD[n];
+      const card = document.createElement('div');
+      card.className = 'kit';
+      card.style.setProperty('--c', look.color);
+      const rifle = k.weapon === 'rifle';
+      let html = '<span class="nm"><svg class="badge" viewBox="0 0 16 16" width="13" height="13" fill="#fff" stroke="' + look.color + '" stroke-width="2.4">' + SHAPES[look.shape] + '</svg>&nbsp;' + R.unitName(k) + '</span>';
+      html += '<button class="slot weapon' + (rifle ? ' full' : '') + (!rifle && run.bank < C.PRICE.rifle ? ' cant' : '') + '" data-n="' + n + '" data-kind="rifle" title="' + (rifle ? 'Sell the rifle (+' + C.PRICE.rifle + ')' : 'Buy a rifle (' + C.PRICE.rifle + ')') + '">' +
+        (rifle ? GUNS.rifle : GUNS.pistol) + '<span class="price">' + (rifle ? '+' : '') + C.PRICE.rifle + '</span></button>';
+      html += '<span class="armors">';
+      for (let j = 0; j < C.MAX_ARMOR; j++) {
+        const on = j < k.armor, next = j === k.armor;
+        html += '<button class="slot armor' + (on ? ' full' : '') + (next && run.bank < C.PRICE.armor ? ' cant' : '') + '" data-n="' + n + '" data-kind="armor" data-j="' + j + '" title="' + (on ? 'Sell armor (+' + C.PRICE.armor + ')' : 'Buy armor (' + C.PRICE.armor + '): +3 health, one fewer move') + '">' +
+          PLATE(on) + (on && j === k.armor - 1 ? '<span class="price">+' + C.PRICE.armor + '</span>' : next ? '<span class="price">' + C.PRICE.armor + '</span>' : '') + '</button>';
+      }
+      html += '</span>';
+      card.innerHTML = html;
+      kits.appendChild(card);
+    });
+    kits.querySelectorAll('.slot').forEach((el) => el.addEventListener('click', () => {
+      const n = +el.dataset.n, k = run.roster[n];
+      let ok;
+      if (el.dataset.kind === 'rifle') ok = k.weapon === 'rifle' ? C.sellRifle(run, n) : C.buyRifle(run, n);
+      else ok = +el.dataset.j < k.armor ? C.sellArmor(run, n) : C.buyArmor(run, n);
+      if (!ok) { shake(el); Snd.play('no'); return; }
+      Snd.play(el.classList.contains('full') ? 'sell' : 'buy');
+      refitSquad();
+      saveRun();
+      refreshPanels();
+    }));
+  };
+
+  const HABITS = {
+    sentry: { name: 'Sentry', path: '<path d="M12 4v16M8 8h8M5 13c0 4 3 7 7 7s7-3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' },
+    patroller: { name: 'Patroller', path: '<path d="M18 9a7 7 0 1 0 1 6M19 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' },
+    rusher: { name: 'Rusher', path: '<path d="M7 5l5 5 5-5M7 12l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' },
+  };
+
+  const showEnemy = (e) => {
+    S.enemyCard = e.id;
+    const hb = HABITS[e.habit] || HABITS.sentry;
+    const max = R.maxHealth(e), armorHp = e.armor * 3;
+    let pips = '';
+    for (let i = 0; i < max; i++) pips += '<span class="pip' + (i >= e.health ? ' gone' : i >= max - armorHp ? ' armor' : '') + '"></span>';
+    const el = $('enemy-card');
+    el.innerHTML = '<span class="name">' + R.unitName(e) + '</span>' +
+      '<span class="habit"><svg viewBox="0 0 24 24">' + hb.path + '</svg>' + hb.name + '</span>' +
+      '<span class="pips">' + pips + '</span>' + hitLine(e.id) +
+      '<span class="worth" title="Pay for taking it down">+' + C.killPay(e) + '</span>';
+    el.hidden = false;
+  };
+  const hideEnemy = () => { S.enemyCard = null; $('enemy-card').hidden = true; };
+
+  const showResult = () => {
+    const box = $('result'), res = S.result, how = S.over;
+    box.className = how;
+    $('result-title').textContent = how === 'won' ? 'Level cleared' : how === 'retreat' ? 'Retreated' : 'Squad lost';
+    $('result-line').textContent = S.turn + (S.turn === 1 ? ' turn' : ' turns');
+    let rows = '';
+    if (res) {
+      res.rows.forEach((x) => {
+        const look = SQUAD[x.i];
+        rows += '<div class="r"><svg viewBox="0 0 16 16" fill="#fff" stroke="' + look.color + '" stroke-width="2.4">' + SHAPES[look.shape] + '</svg>' +
+          '<span class="what">' + R.unitName(x.kit) + '</span>' +
+          (x.home ? '<span class="home">Home</span>' : '<span class="gone">' + (x.lost ? 'Lost &minus;' + x.lost : 'Lost') + '</span>') + '</div>';
+      });
+      if (res.kills) rows += '<div class="r earn" title="Pay for enemies taken down">' + AIM + res.kills + ' down +' + res.killPay + '</div>';
+      if (res.base) rows += '<div class="r earn" title="Pay for clearing the level">' + COIN + 'Cleared +' + res.base + (res.bonus ? ', nobody lost +' + res.bonus : '') + '</div>';
+    }
+    $('result-rows').innerHTML = rows;
+    $('watch').hidden = !S.last;
+    $('onward').hidden = how !== 'won' || S.index >= 4;
+    box.hidden = false;
+  };
+
+  // ---------- Input ----------
+
+  let down = null;
+  canvas.addEventListener('pointerdown', (ev) => { down = { x: ev.offsetX, y: ev.offsetY }; });
+  canvas.addEventListener('pointerup', (ev) => {
+    if (!down) return;
+    const moved = Math.hypot(ev.offsetX - down.x, ev.offsetY - down.y);
+    down = null;
+    if (moved > 14) return;
+    if (S.play) {
+      const near = Object.keys(S.play.pos).find((id) => Math.hypot(S.play.pos[id].x - ev.offsetX, S.play.pos[id].y - ev.offsetY) < S.view.size * 0.6);
+      if (near) S.focus = S.focus === near ? null : near;
+      else togglePause();
+      return;
+    }
+    const h = D.hexAt(S.view, S.level, ev.offsetX, ev.offsetY);
+    if (h) tapHex(h);
+    else hideEnemy();
+  });
+
+  const track = $('scrub-track');
+  let scrubbing = false;
+  const scrubTo = (ev) => {
+    const r = track.getBoundingClientRect();
+    const k = Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * 7);
+    if (k !== S.scrub) { S.scrub = k; refreshPanels(); }
+  };
+  track.addEventListener('pointerdown', (ev) => {
+    if (S.play) return;
+    scrubbing = true;
+    track.setPointerCapture(ev.pointerId);
+    scrubTo(ev);
+  });
+  track.addEventListener('pointermove', (ev) => { if (scrubbing) scrubTo(ev); });
+  track.addEventListener('pointerup', () => { scrubbing = false; });
+
+  $('undo').addEventListener('click', undo);
+  $('clear').addEventListener('click', clear);
+  $('replay').addEventListener('click', replay);
+  // Fast forward plays three times as fast; it stays on for later turns until switched off.
+  S.fast = localStorage.getItem('sss-fast') === '1';
+  $('fast').addEventListener('click', () => {
+    S.fast = !S.fast;
+    localStorage.setItem('sss-fast', S.fast ? '1' : '0');
+    refreshPanels();
+  });
+  $('go').addEventListener('click', go);
+  $('watch').addEventListener('click', replay);
+  $('again').addEventListener('click', () => startLevel(S.index));
+  $('onward').addEventListener('click', () => startLevel(Math.min(S.index + 1, maxIndex())));
+  $('prev-level').addEventListener('click', () => { if (S.phase === 'equip' && S.index > 0) startLevel(S.index - 1); });
+  $('next-level').addEventListener('click', () => { if (S.phase === 'equip' && S.index < maxIndex()) startLevel(S.index + 1); });
+  // The menu: sound on or off, Send feedback, Privacy. Opening it pauses a playing turn.
+  const SPEAKER = (on) => '<svg viewBox="0 0 20 20"><path d="M3 8h3l4-3v10l-4-3H3z" fill="currentColor"/>' + (on ? '<path d="M13 7.5a4 4 0 0 1 0 5M15.5 5.5a7 7 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' : '<path d="M13 8l4 4M17 8l-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>') + '</svg>';
+  const menu = $('menu');
+  const drawMenu = () => { $('m-sound').innerHTML = SPEAKER(Snd.on) + (Snd.on ? 'Sound on' : 'Sound off'); $('m-sound').setAttribute('aria-checked', Snd.on); };
+  const openMenu = (open) => {
+    menu.hidden = !open;
+    $('menu-btn').setAttribute('aria-expanded', open);
+    if (open) { drawMenu(); if (S.play && !S.play.paused) togglePause(); }
+  };
+  $('menu-btn').addEventListener('click', (ev) => { ev.stopPropagation(); openMenu(menu.hidden); });
+  document.addEventListener('pointerdown', (ev) => { if (!menu.hidden && !menu.contains(ev.target) && ev.target !== $('menu-btn') && !$('menu-btn').contains(ev.target)) openMenu(false); });
+  $('m-sound').addEventListener('click', () => { Snd.set(!Snd.on); drawMenu(); Snd.play('tap'); });
+  $('m-feedback').addEventListener('click', () => {
+    openMenu(false);
+    const where = 'Level ' + (S.index + 1) + ', ' + S.phase + (S.phase === 'battle' ? ' turn ' + S.turn : '') + ', bank ' + S.run.bank;
+    OHFeedback.open({ app: '7 Second Soldiers', version: $('version').textContent.slice(1), where });
+  });
+  $('to-deploy').addEventListener('click', toDeploy);
+  $('back').addEventListener('click', toEquip);
+  $('retreat').addEventListener('click', retreat);
+  let restartArmed = 0;
+  $('restart').addEventListener('click', () => {
+    if (performance.now() - restartArmed > 3000) {
+      restartArmed = performance.now();
+      $('restart').textContent = 'Lose everything?';
+      setTimeout(() => { $('restart').textContent = 'Start over'; }, 3000);
+      return;
+    }
+    $('restart').textContent = 'Start over';
+    C.forget(localStorage);
+    S.run = C.newRun();
+    startLevel(0);
+  });
+  // Re-measure whenever the map's box changes size (window resized, or the panels below grew).
+  new ResizeObserver(resize).observe(canvas);
+
+  // Test hook for automated checks in the browser.
+  window.SSS = { S, C, tapHex, go, undo, clear, select, replay, togglePause, toDeploy, toEquip, beginBattle, retreat, startLevel };
+
+  Promise.all([1, 2, 3, 4, 5].map((n) => fetch('levels/level-0' + n + '.json', { cache: 'no-cache' }).then((r) => r.json())))
+    .then((data) => {
+      S.levelData = data;
+      const q = new URLSearchParams(location.search);
+      // ?unlock=all opens every level for testing and saves nothing.
+      S.unlockAll = q.get('unlock') === 'all';
+      S.run = (!S.unlockAll && C.load(localStorage)) || C.newRun();
+      if (S.unlockAll) S.run.bank = 1000;
+      if (!(S.run.inLevel && resumeLevel())) {
+        const want = parseInt(q.get('level'), 10);
+        const i = want >= 1 && want <= 5 ? want - 1 : (S.run.level || 1) - 1;
+        startLevel(Math.min(i, maxIndex()));
+      }
+      requestAnimationFrame(frame);
+    });
+})();

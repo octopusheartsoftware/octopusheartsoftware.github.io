@@ -1,0 +1,117 @@
+// The run between levels: the bank, each soldier's kit, rewards, losses, retreat and saving.
+// No drawing code. DESIGN.md section 7 has the numbers.
+(function (root) {
+  const C = {};
+
+  C.PRICE = { rifle: 50, armor: 40 };
+  C.START_BANK = 150;
+  // Pay for each enemy taken down (Michael, Dec 10, 2026): 10 for a Recruit, 15 for a Trooper,
+  // and 5 more per armor piece it wore. Paid however the level ends, on every play.
+  C.KILL = { base: 10, rifle: 5, armor: 5 };
+  C.killPay = (e) => C.KILL.base + (e.weapon === 'rifle' || e.weapon === 'scattergun' ? C.KILL.rifle : 0) + (e.armor || 0) * C.KILL.armor;
+  C.MAX_ARMOR = 3;
+  C.LEVELS = 5;
+  C.SAVE_KEY = 'sss-save';
+  C.VERSION = 1;
+
+  const recruit = () => ({ weapon: 'pistol', armor: 0 });
+
+  // A new run: 150 credits and four Recruits (bodies are free; gear costs credits).
+  C.newRun = () => ({
+    v: C.VERSION, bank: C.START_BANK, roster: [recruit(), recruit(), recruit(), recruit()],
+    cleared: {}, bonus: {}, level: 1, inLevel: null,
+  });
+
+  // What a soldier's kit is worth (and what selling it all would give back: 100% in the test).
+  C.kitValue = (k) => (k.weapon === 'rifle' ? C.PRICE.rifle : 0) + k.armor * C.PRICE.armor;
+  C.atRisk = (run) => run.roster.reduce((s, k) => s + C.kitValue(k), 0);
+
+  // Buying and selling. Each returns true if it happened.
+  C.buyRifle = (run, i) => {
+    const k = run.roster[i];
+    if (k.weapon === 'rifle' || run.bank < C.PRICE.rifle) return false;
+    run.bank -= C.PRICE.rifle; k.weapon = 'rifle';
+    return true;
+  };
+  C.sellRifle = (run, i) => {
+    const k = run.roster[i];
+    if (k.weapon !== 'rifle') return false;
+    run.bank += C.PRICE.rifle; k.weapon = 'pistol';
+    return true;
+  };
+  C.buyArmor = (run, i) => {
+    const k = run.roster[i];
+    if (k.armor >= C.MAX_ARMOR || run.bank < C.PRICE.armor) return false;
+    run.bank -= C.PRICE.armor; k.armor++;
+    return true;
+  };
+  C.sellArmor = (run, i) => {
+    const k = run.roster[i];
+    if (k.armor <= 0) return false;
+    run.bank += C.PRICE.armor; k.armor--;
+    return true;
+  };
+
+  const objective = (data, type) => (data.objectives || []).find((o) => o.type === type) || { reward: 0 };
+
+  // What clearing a level would pay right now, and the bonus on offer for losing nobody.
+  C.rewardFor = (run, data) => {
+    const first = !run.cleared[data.id];
+    const clear = objective(data, 'defeatAll').reward;
+    const base = first ? clear : Math.round(clear * (data.replayShare === undefined ? 0.5 : data.replayShare));
+    const bonus = run.bonus[data.id] ? 0 : objective(data, 'nobodyLost').reward;
+    return { first, base, bonus };
+  };
+
+  // The highest level you may play: one past the furthest cleared.
+  C.unlocked = (run) => {
+    let n = 1;
+    while (n < C.LEVELS && run.cleared[n]) n++;
+    return n;
+  };
+
+  // The end of a level. how: 'won', 'lost' or 'retreat'. squad: the soldiers in roster order,
+  // with health and pos. deploy: the start hexes (for a retreat). enemies: to pay for those down.
+  // Changes the run and returns what happened:
+  // {how, earned, base, bonus, kills, killPay, first, rows: [{i, home, kit, lost}]}.
+  C.finish = (run, data, how, squad, deploy, enemies) => {
+    const onDeploy = (u) => (deploy || []).some((h) => h.c === u.pos.c && h.r === u.pos.r);
+    const rows = squad.map((u, i) => {
+      const kit = { weapon: run.roster[i].weapon, armor: run.roster[i].armor };
+      const home = u.health > 0 && (how !== 'retreat' || onDeploy(u)) && how !== 'lost';
+      const lost = home ? 0 : C.kitValue(kit);
+      if (!home) run.roster[i] = recruit(); // the fallen's gear is gone; a fresh Recruit takes the place
+      return { i, home, kit, lost };
+    });
+    const down = (enemies || []).filter((e) => e.health <= 0);
+    const out = { how, earned: 0, base: 0, bonus: 0, first: false, rows, kills: down.length, killPay: down.reduce((s, e) => s + C.killPay(e), 0) };
+    if (how === 'won') {
+      const r = C.rewardFor(run, data);
+      out.first = r.first;
+      out.base = r.base;
+      if (rows.every((x) => x.home) && r.bonus) { out.bonus = r.bonus; run.bonus[data.id] = true; }
+      run.cleared[data.id] = true;
+    }
+    out.earned = out.base + out.bonus + out.killPay;
+    run.bank += out.earned;
+    run.inLevel = null;
+    return out;
+  };
+
+  // ---------- Saving (on this device only) ----------
+
+  C.save = (store, run) => { try { store.setItem(C.SAVE_KEY, JSON.stringify(run)); } catch (e) { /* storage full or blocked */ } };
+
+  C.load = (store) => {
+    try {
+      const run = JSON.parse(store.getItem(C.SAVE_KEY));
+      if (!run || run.v !== C.VERSION || !Array.isArray(run.roster) || run.roster.length !== 4) return null;
+      return run;
+    } catch (e) { return null; }
+  };
+
+  C.forget = (store) => { try { store.removeItem(C.SAVE_KEY); } catch (e) { /* nothing to do */ } };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = C;
+  else root.Campaign = C;
+})(this);

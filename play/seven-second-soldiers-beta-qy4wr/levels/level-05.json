@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "id": 5,
+  "name": "The Depot",
+  "biome": "yard",
+  "showsOff": "scattergun",
+  "rows": [
+    "..^^^..",
+    "../..#.",
+    ".....#.",
+    ".c.....",
+    ".....c.",
+    ".c.##..",
+    "...##..",
+    "#......",
+    "#.c..c.",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        3,
+        0
+      ],
+      "weapon": "rifle",
+      "armor": 3,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        1,
+        2
+      ],
+      "weapon": "rifle",
+      "armor": 1,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        6,
+        1
+      ],
+      "weapon": "scattergun",
+      "armor": 0,
+      "habit": "rusher"
+    },
+    {
+      "at": [
+        6,
+        2
+      ],
+      "weapon": "scattergun",
+      "armor": 0,
+      "habit": "rusher"
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 200,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 50,
+      "once": true
+    }
+  ],
+  "replayShare": 0.5
+}

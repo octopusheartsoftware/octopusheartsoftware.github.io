@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "id": 4,
+  "name": "Overlook",
+  "biome": "yard",
+  "showsOff": null,
+  "rows": [
+    ".../...",
+    "..^^...",
+    ".#.^...",
+    ".#.....",
+    ".#.....",
+    ".....c.",
+    ".#.c...",
+    ".#.../.",
+    ".....^.",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        3,
+        1
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        3,
+        3
+      ],
+      "weapon": "pistol",
+      "armor": 0,
+      "habit": "patroller",
+      "loop": [
+        [
+          3,
+          3
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          1
+        ],
+        [
+          4,
+          2
+        ]
+      ]
+    },
+    {
+      "at": [
+        6,
+        4
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        2,
+        5
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "sentry"
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 160,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 40,
+      "once": true
+    }
+  ],
+  "replayShare": 0.5
+}

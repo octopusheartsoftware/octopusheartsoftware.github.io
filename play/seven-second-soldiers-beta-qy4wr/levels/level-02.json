@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "id": 2,
+  "name": "Crossroads",
+  "biome": "yard",
+  "showsOff": null,
+  "rows": [
+    ".......",
+    ".......",
+    "...c...",
+    ".......",
+    ".c...c.",
+    "..##...",
+    ".c...c.",
+    ".......",
+    ".......",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        3,
+        1
+      ],
+      "weapon": "rifle",
+      "armor": 1,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        2,
+        4
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "patroller",
+      "loop": [
+        [
+          2,
+          4
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          1,
+          5
+        ]
+      ]
+    },
+    {
+      "at": [
+        4,
+        6
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "patroller",
+      "loop": [
+        [
+          2,
+          4
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          1,
+          5
+        ]
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 120,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 30,
+      "once": true
+    }
+  ],
+  "replayShare": 0.5
+}

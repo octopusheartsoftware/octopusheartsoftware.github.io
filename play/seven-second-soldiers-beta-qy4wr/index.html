@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="robots" content="noindex, nofollow">
+  <title>7 Second Soldiers (test)</title>
+  <link rel="stylesheet" href="style.css?v=mxidfc5h">
+</head>
+<body>
+  <div id="app">
+    <header id="top">
+      <button id="prev-level" class="icon" aria-label="Previous level">&#9664;</button>
+      <div id="level-name"></div>
+      <button id="next-level" class="icon" aria-label="Next level">&#9654;</button>
+      <span id="bank" title="Credits in the bank"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#e3b341" stroke="#a87b16" stroke-width="1.5"/><path d="M8 4.5v7M5.8 6.2h4.4" stroke="#a87b16" stroke-width="1.5" stroke-linecap="round"/></svg><b></b></span>
+      <button id="menu-btn" class="icon" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+      <span id="version">v0.11</span>
+      <div id="menu" hidden>
+        <button id="m-sound" role="menuitemcheckbox"></button>
+        <button id="m-feedback">Send feedback</button>
+        <a id="m-privacy" href="https://octopusheartsoftware.com/privacy.html" target="_blank" rel="noopener">Privacy</a>
+        <p class="m-note">Test build. Your progress stays on this device.</p>
+      </div>
+    </header>
+    <div id="map-wrap">
+      <canvas id="map"></canvas>
+      <div id="enemy-card" hidden></div>
+      <div id="result" hidden>
+        <div class="box">
+          <div id="result-title"></div>
+          <div id="result-line"></div>
+          <div id="result-rows"></div>
+          <div class="btns">
+            <button id="watch" class="act" aria-label="Watch the last turn again">
+              <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 9v6l5-3z" fill="currentColor"/></svg>
+            </button>
+            <button id="again" class="act wide">Back to gear</button>
+            <button id="onward" class="go">Next level</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="equip" hidden>
+      <div id="money"></div>
+      <div id="kits"></div>
+      <div class="row">
+        <button id="restart" class="act wide quiet">Start over</button>
+        <button id="to-deploy" class="go">Deploy</button>
+      </div>
+    </div>
+    <div id="scrub" aria-label="Seconds">
+      <div id="scrub-track"></div>
+    </div>
+    <div id="squad"></div>
+    <div id="actions">
+      <button id="undo" class="act" aria-label="Undo last step">
+        <svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg>
+      </button>
+      <button id="clear" class="act" aria-label="Clear this soldier's orders">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      </button>
+      <button id="replay" class="act" aria-label="Replay last turn">
+        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 9v6l5-3z" fill="currentColor"/></svg>
+      </button>
+      <button id="fast" class="act fast" aria-label="Fast forward" hidden>
+        <svg viewBox="0 0 24 24"><path d="M3 6l8 6-8 6zM12 6l8 6-8 6z" fill="currentColor"/></svg><span>x3</span>
+      </button>
+      <button id="retreat" class="act wide warn" hidden>Retreat</button>
+      <button id="back" class="act wide" hidden>Gear</button>
+      <button id="go" class="go">Go!</button>
+    </div>
+  </div>
+  <script src="hex.js?v=mxidfc5h"></script>
+  <script src="engine.js?v=mxidfc5h"></script>
+  <script src="campaign.js?v=mxidfc5h"></script>
+  <script src="sound.js?v=mxidfc5h"></script>
+  <script src="oh-feedback.js?v=mxidfc5h"></script>
+  <script src="render.js?v=mxidfc5h"></script>
+  <script src="ui.js?v=mxidfc5h"></script>
+</body>
+</html>

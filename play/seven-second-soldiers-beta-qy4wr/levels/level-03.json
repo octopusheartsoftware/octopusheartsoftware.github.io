@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "id": 3,
+  "name": "The Rush",
+  "biome": "yard",
+  "showsOff": null,
+  "rows": [
+    ".......",
+    ".......",
+    "......c",
+    ".......",
+    "##.....",
+    "#......",
+    ".......",
+    ".c.c.c.",
+    ".......",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        1,
+        0
+      ],
+      "weapon": "pistol",
+      "armor": 1,
+      "habit": "rusher"
+    },
+    {
+      "at": [
+        3,
+        0
+      ],
+      "weapon": "pistol",
+      "armor": 1,
+      "habit": "rusher"
+    },
+    {
+      "at": [
+        5,
+        0
+      ],
+      "weapon": "pistol",
+      "armor": 1,
+      "habit": "rusher"
+    },
+    {
+      "at": [
+        6,
+        1
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "sentry"
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 140,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 35,
+      "once": true
+    }
+  ],
+  "replayShare": 0.5
+}

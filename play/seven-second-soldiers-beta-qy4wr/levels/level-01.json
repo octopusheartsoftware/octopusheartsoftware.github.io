@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "id": 1,
+  "name": "The Yard",
+  "biome": "yard",
+  "showsOff": null,
+  "rows": [
+    ".......",
+    ".......",
+    ".......",
+    ".......",
+    ".##....",
+    ".##..c.",
+    ".......",
+    "..c.c..",
+    ".......",
+    "_______",
+    "_______"
+  ],
+  "enemies": [
+    {
+      "at": [
+        3,
+        1
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "sentry"
+    },
+    {
+      "at": [
+        1,
+        3
+      ],
+      "weapon": "rifle",
+      "armor": 0,
+      "habit": "patroller",
+      "loop": [
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          1,
+          6
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          3
+        ]
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "type": "defeatAll",
+      "required": true,
+      "reward": 100,
+      "once": false
+    },
+    {
+      "type": "nobodyLost",
+      "required": false,
+      "reward": 25,
+      "once": true
+    }
+  ],
+  "replayShare": 0.5
+}
