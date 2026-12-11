@@ -1,0 +1,357 @@
+{
+  "cell": [
+    256,
+    400
+  ],
+  "anchor": [
+    128,
+    280
+  ],
+  "ppu": 128,
+  "elevation": 55.0,
+  "plateau": {
+    "world": 0.45,
+    "px": 33.0
+  },
+  "notes": "anchor = where the hex centre at ground level falls in each cell. height/heightPx = the prop's highest point (world units / pixels above the anchor). Draw back to front (by row, then x). Buildings: pick one variant per joined building and any alt per hex; neighbouring hexes join. High ground and ramps: lift a standing soldier by plateau.px (ramp centre: half of it). Ramp dir = the neighbour it rises toward (0..5 = right, down-right, down-left, left, up-left, up-right).",
+  "props": [
+    {
+      "file": "building-brick-0.png",
+      "kind": "building",
+      "variant": "brick",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.46,
+      "heightPx": 106.8,
+      "alt": 0
+    },
+    {
+      "file": "building-brick-1.png",
+      "kind": "building",
+      "variant": "brick",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.46,
+      "heightPx": 106.8,
+      "alt": 1
+    },
+    {
+      "file": "building-brick-2.png",
+      "kind": "building",
+      "variant": "brick",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.46,
+      "heightPx": 106.8,
+      "alt": 2
+    },
+    {
+      "file": "building-concrete-0.png",
+      "kind": "building",
+      "variant": "concrete",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.96,
+      "heightPx": 143.9,
+      "alt": 0
+    },
+    {
+      "file": "building-concrete-1.png",
+      "kind": "building",
+      "variant": "concrete",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.96,
+      "heightPx": 143.9,
+      "alt": 1
+    },
+    {
+      "file": "building-concrete-2.png",
+      "kind": "building",
+      "variant": "concrete",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 2.24,
+      "heightPx": 164.5,
+      "alt": 2
+    },
+    {
+      "file": "building-shed-0.png",
+      "kind": "building",
+      "variant": "shed",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.55,
+      "heightPx": 113.8,
+      "alt": 0
+    },
+    {
+      "file": "building-shed-1.png",
+      "kind": "building",
+      "variant": "shed",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.75,
+      "heightPx": 128.5,
+      "alt": 1
+    },
+    {
+      "file": "building-shed-2.png",
+      "kind": "building",
+      "variant": "shed",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 1.55,
+      "heightPx": 113.8,
+      "alt": 2
+    },
+    {
+      "file": "cover-curved.png",
+      "kind": "cover",
+      "variant": "curved",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0
+    },
+    {
+      "file": "cover-straight.png",
+      "kind": "cover",
+      "variant": "straight",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0
+    },
+    {
+      "file": "cover-crate.png",
+      "kind": "cover",
+      "variant": "crate",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0
+    },
+    {
+      "file": "cover-barrel.png",
+      "kind": "cover",
+      "variant": "barrel",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0
+    },
+    {
+      "file": "high-grass.png",
+      "kind": "high",
+      "variant": "grass",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "high-dry.png",
+      "kind": "high",
+      "variant": "dry",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "ramp-steps-dir0.png",
+      "kind": "ramp",
+      "variant": "steps",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "dir": 0,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "ramp-steps-dir1.png",
+      "kind": "ramp",
+      "variant": "steps",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "dir": 1,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "ramp-steps-dir2.png",
+      "kind": "ramp",
+      "variant": "steps",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "dir": 2,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "ramp-steps-dir3.png",
+      "kind": "ramp",
+      "variant": "steps",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "dir": 3,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "ramp-steps-dir4.png",
+      "kind": "ramp",
+      "variant": "steps",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "dir": 4,
+      "plateauPx": 33.0
+    },
+    {
+      "file": "ramp-steps-dir5.png",
+      "kind": "ramp",
+      "variant": "steps",
+      "cell": [
+        256,
+        400
+      ],
+      "anchor": [
+        128,
+        280
+      ],
+      "height": 0.45,
+      "heightPx": 33.0,
+      "dir": 5,
+      "plateauPx": 33.0
+    }
+  ]
+}

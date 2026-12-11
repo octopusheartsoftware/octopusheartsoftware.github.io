@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Style test - 7 Second Soldiers</title>
+  <link rel="stylesheet" href="style-test.css">
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>Style test <small>7 Second Soldiers</small></h1>
+    </header>
+
+    <div class="looks" role="group" aria-label="Look">
+      <button data-look="today">Today</button>
+      <button data-look="drawn">A: drawn</button>
+      <button data-look="clay">B: clay</button>
+    </div>
+
+    <div id="map-wrap">
+      <canvas id="map"></canvas>
+      <div id="note" hidden>Not filmed yet</div>
+    </div>
+
+    <div class="poses" role="group" aria-label="Pose">
+      <button data-pose="stand">stand</button>
+      <button data-pose="walk">walk</button>
+      <button data-pose="aim">aim</button>
+      <button data-pose="fire">fire</button>
+      <button data-pose="crouch">crouch</button>
+      <button data-pose="down">down</button>
+      <button data-pose="hit">hit</button>
+      <button data-pose="die">die</button>
+      <button id="turn" class="turn">Turn <span id="dir-arrow">&#8600;</span></button>
+    </div>
+
+    <div class="row">
+      <button id="play" class="play">&#9654; Play scene</button>
+      <button id="overlays" class="toggle on">Overlays on</button>
+      <button id="shuffle" class="toggle on" title="Pick other versions of the buildings, sandbags and hills">New props</button>
+    </div>
+
+    <label class="size">
+      <span>Hex size</span>
+      <input type="range" id="size" min="16" max="72" step="1">
+      <span id="size-val"></span>
+    </label>
+
+    <h2>Line-up</h2>
+    <div id="lineup-wrap"><canvas id="lineup"></canvas></div>
+  </div>
+
+  <script src="../hex.js"></script>
+  <script src="../engine.js"></script>
+  <script src="../render.js"></script>
+  <script src="style-test.js"></script>
+</body>
+</html>
