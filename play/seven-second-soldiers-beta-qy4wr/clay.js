@@ -13,6 +13,10 @@
   const base = me ? me.split('?')[0].replace(/[^/]*$/, '') : '';
 
   const Clay = { K, C, props: null, propImg: {}, spr: null, sheets: {}, whites: new Map(), plans: {} };
+  // Test switch: with ?concept in the page address the shotgun soldiers (both sides) use the concept Breacher
+  // filmed into concept/sprites/ (film-sprites.cmd --game --concept=breacher), with that folder's own manifest
+  // (sheet layout and gun-tip points). Without it nothing changes.
+  Clay.concept = /[?&]concept(=|&|$)/.test(location.search) ? { units: { breacher: true }, spr: null, failed: false } : null;
   const TEAM_OF = { '#2f7fd1': 'blue', '#e07a1f': 'orange', '#8c5bd0': 'purple', '#c99a12': 'yellow' };
   const UNIT_OF = { pistol: 'recruit', rifle: 'trooper', shotgun: 'breacher', sniper: 'sniper' };
   const ENEMY = '#c4524a';
@@ -28,6 +32,10 @@
     Clay.props = m;
   }).catch(() => {});
   getJSON(base + 'sprites/manifest.json').then((m) => { Clay.spr = m; }).catch(() => {});
+  if (Clay.concept) {
+    getJSON(base + 'concept/sprites/manifest.json').then((m) => { Clay.concept.spr = m; })
+      .catch(() => { Clay.concept.failed = true; });   // missing: fall back to today's sheets
+  }
 
   // How high a hex's ground stands, in world units (a hex is 1 from centre to corner).
   Clay.plateau = () => (Clay.props && Clay.props.plateau ? Clay.props.plateau.world : 0.45);
@@ -98,18 +106,23 @@
 
   // ---------- soldiers ----------
 
-  Clay.sheetName = (u) => (UNIT_OF[u.weapon] || 'trooper') + '-a' + Math.max(0, Math.min(3, u.armor || 0)) + '-' +
-    (u.side === 'enemy' ? 'red' : (TEAM_OF[u.color] || 'blue'));
+  // Whether a soldier is drawn with a concept body (only with the ?concept switch).
+  const isConcept = (u) => !!(Clay.concept && !Clay.concept.failed && Clay.concept.units[UNIT_OF[u.weapon] || 'trooper']);
+  Clay.sheetName = (u) => (isConcept(u) ? 'concept-' : '') + (UNIT_OF[u.weapon] || 'trooper') + '-a' +
+    Math.max(0, Math.min(3, u.armor || 0)) + '-' + (u.side === 'enemy' ? 'red' : (TEAM_OF[u.color] || 'blue'));
+  // The manifest (sheet layout, gun tips) a soldier's sheet comes with: the concept folder's or the usual one.
+  const manOf = (u) => (isConcept(u) ? Clay.concept.spr : Clay.spr);
   // The sheet for a soldier, starting to load it the first time it's asked for. null until it's there.
   Clay.sheet = (u) => {
-    if (!Clay.spr) return null;
+    const m = manOf(u);
+    if (!m) return null;
     const n = Clay.sheetName(u);
     let s = Clay.sheets[n];
     if (!s) {
       const img = new Image();
-      s = Clay.sheets[n] = { name: n, img, ok: false };
+      s = Clay.sheets[n] = { name: n, img, ok: false, m };
       img.onload = () => { s.ok = true; };
-      img.src = base + 'sprites/' + n + '.png' + stamp;
+      img.src = base + (isConcept(u) ? 'concept/sprites/' : 'sprites/') + n + '.png' + stamp;
     }
     return s.ok ? s : null;
   };
@@ -124,7 +137,7 @@
     const key = sheet.name + ':' + pi + ':' + dir;
     let c = Clay.whites.get(key);
     if (c) return c;
-    const m = Clay.spr, cw = m.cell[0], ch = m.cell[1];
+    const m = sheet.m, cw = m.cell[0], ch = m.cell[1];
     c = document.createElement('canvas');
     c.width = cw; c.height = ch;
     const o = c.getContext('2d');
@@ -141,7 +154,7 @@
   Clay.drawFigure = (ctx, u, pose, dir, fx, fy, size, alpha, white) => {
     const sheet = Clay.sheet(u);
     if (!sheet) return false;
-    const m = Clay.spr, cw = m.cell[0], ch = m.cell[1], pi = m.poses.indexOf(pose);
+    const m = sheet.m, cw = m.cell[0], ch = m.cell[1], pi = m.poses.indexOf(pose);
     if (pi < 0) return false;
     const sc = size / m.ppu;
     const dx = fx - m.anchor[0] * sc, dy = fy - m.anchor[1] * sc, dw = cw * sc, dh = ch * sc;
@@ -166,7 +179,7 @@
 
   // Where the gun's tip is, for bullets and muzzle flashes. null if the sheet isn't loaded.
   Clay.muzzle = (u, pose, dir, fx, fy, size) => {
-    const m = Clay.spr;
+    const m = manOf(u);
     if (!m || !m.muzzle) return null;
     const list = m.muzzle[Clay.sheetName(u)];
     const pts = list && list[pose === 'recoil' ? 'recoil' : 'aim'];
