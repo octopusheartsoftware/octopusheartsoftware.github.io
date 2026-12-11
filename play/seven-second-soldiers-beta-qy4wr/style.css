@@ -37,7 +37,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #enemy-card svg { width: 22px; height: 22px; }
 .pips { display: flex; gap: 2px; }
 .pip { width: 6px; height: 10px; border-radius: 2px; background: #6dab5b; }
-.pip.armor { background: #6f8bb0; }
+.pip.armor { background: linear-gradient(#fff 0 30%, #eef3f9 30%); box-shadow: inset 0 0 0 1.5px #4f6a8f; }
 
 #scrub { flex: none; height: 46px; padding: 6px 22px 4px; }
 #scrub-track { position: relative; height: 100%; touch-action: none; }

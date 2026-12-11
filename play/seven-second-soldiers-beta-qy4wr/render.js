@@ -675,16 +675,34 @@
     ctx.fillRect(left - 1, top - 1, w + 2, h + 2);
     const seg = w / max, gap = seg > 3 ? 1 : 0;
     for (let i = 0; i < max; i++) {
+      const x0 = left + i * seg + gap / 2, sw = seg - gap;
+      const armor = i >= max - armorHp;
+      if (i < hp && armor) {
+        // Armor: bright silver, so it reads as solid and never as the dark gaps missing health leaves.
+        ctx.fillStyle = '#e9eff7';
+        ctx.fillRect(x0, top, sw, h);
+        continue;
+      }
       let fill = null;
-      if (i < hp) fill = i >= max - armorHp ? '#8fa3c4' : (hp <= 3 ? '#e0863a' : '#7fbf5a');
+      if (i < hp) fill = hp <= 3 ? '#e0863a' : '#7fbf5a';
       else if (lost && lost[i - hp] && lost[i - hp].alpha > 0) {
         ctx.globalAlpha = lost[i - hp].alpha;
         fill = lost[i - hp].color;
       }
       if (!fill) continue;
       ctx.fillStyle = fill;
-      ctx.fillRect(left + i * seg + gap / 2, top, seg - gap, h);
+      ctx.fillRect(x0, top, sw, h);
       ctx.globalAlpha = 1;
+    }
+    // The armor still left gets one steel frame and a white shine along its top, as one plate.
+    const a0 = max - armorHp, a1 = Math.min(hp, max);
+    if (armorHp && a1 > a0) {
+      const ax = left + a0 * seg, aw = (a1 - a0) * seg;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(ax, top, aw, Math.max(1, h * 0.28));
+      ctx.strokeStyle = '#3f5677';
+      ctx.lineWidth = Math.max(1, h * 0.2);
+      ctx.strokeRect(ax + ctx.lineWidth / 2, top + ctx.lineWidth / 2, aw - ctx.lineWidth, h - ctx.lineWidth);
     }
     ctx.restore();
   };
