@@ -69,7 +69,7 @@
       "once": true
     }
   ],
-  "replayShare": 0.5,
+  "replayShare": 0.75,
   "rampTops": {
     "2,1": [
       2,

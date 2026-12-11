@@ -59,11 +59,13 @@
 
   const objective = (data, type) => (data.objectives || []).find((o) => o.type === type) || { reward: 0 };
 
+  // A replay pays three-quarters of the clear reward (was half until v0.21, Michael, Dec 11, 2026:
+  // rebuilding a wiped, fully kitted squad took one replay too many).
   // What clearing a level would pay right now, and the bonus on offer for losing nobody.
   C.rewardFor = (run, data) => {
     const first = !run.cleared[data.id];
     const clear = objective(data, 'defeatAll').reward;
-    const base = first ? clear : Math.round(clear * (data.replayShare === undefined ? 0.5 : data.replayShare));
+    const base = first ? clear : Math.round(clear * (data.replayShare === undefined ? 0.75 : data.replayShare));
     const bonus = run.bonus[data.id] ? 0 : objective(data, 'nobodyLost').reward;
     return { first, base, bonus };
   };

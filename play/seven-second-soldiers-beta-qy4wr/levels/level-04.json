@@ -111,7 +111,7 @@
       "once": true
     }
   ],
-  "replayShare": 0.5,
+  "replayShare": 0.75,
   "rampTops": {
     "4,2": [
       3,
