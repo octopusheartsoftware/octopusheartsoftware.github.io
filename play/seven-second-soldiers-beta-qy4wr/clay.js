@@ -14,8 +14,8 @@
 
   const Clay = { K, C, props: null, propImg: {}, spr: null, sheets: {}, whites: new Map(), plans: {} };
   // Test switch: with ?concept in the page address every unit listed in concept/sprites/manifest.json (today the
-  // Breacher, the Sniper and the Trooper, both sides) uses its concept body filmed there (film-sprites.cmd --game
-  // --concept=breacher,sniper,trooper), with that folder's own manifest (sheet layout and gun-tip points).
+  // Breacher, the Sniper, the Trooper and the Recruit, both sides) uses its concept body filmed there (film-sprites.cmd
+  // --game --concept=breacher,sniper,trooper,recruit), with that folder's own manifest (sheet layout and gun-tip points).
   // Without it nothing changes.
   Clay.concept = /[?&]concept(=|&|$)/.test(location.search) ? { units: {}, spr: null, failed: false } : null;
   const TEAM_OF = { '#2f7fd1': 'blue', '#e07a1f': 'orange', '#8c5bd0': 'purple', '#c99a12': 'yellow' };
@@ -118,8 +118,13 @@
   // death pictures), so nothing is thrown for him.
   Clay.dropsCap = (u) => !(isConcept(u) && UNIT_OF[u.weapon] === 'sniper');
   // The shape of the helmet that flies off: 'box' for the concept Trooper (his small flat-topped square helmet
-  // on a darker rim, at every armor level), otherwise null for today's round helmet or soft cap.
-  Clay.capShape = (u) => (isConcept(u) && (UNIT_OF[u.weapon] || 'trooper') === 'trooper' ? 'box' : null);
+  // on a darker rim, at every armor level), 'big' for the concept Recruit (his oversized round helmet with a darker
+  // brim), otherwise null for today's round helmet or soft cap.
+  Clay.capShape = (u) => {
+    if (!isConcept(u)) return null;
+    const k = UNIT_OF[u.weapon] || 'trooper';
+    return k === 'trooper' ? 'box' : (k === 'recruit' ? 'big' : null);
+  };
   // The manifest (sheet layout, gun tips) a soldier's sheet comes with: the concept folder's or the usual one.
   const manOf = (u) => (isConcept(u) ? Clay.concept.spr : Clay.spr);
   // The sheet for a soldier, starting to load it the first time it's asked for. null until it's there.
@@ -283,7 +288,8 @@
   Clay.CAP_REST = (away) => Clay.capAt(9, away);
 
   // The helmet itself. (x, y) where it is, gy the ground under it; cap = a soft cap (no armor),
-  // band = the heavy helmet's silver band; shape 'box' = the concept Trooper's square helmet (Clay.capShape).
+  // band = the heavy helmet's silver band; shape 'box' = the concept Trooper's square helmet, 'big' = the concept
+  // Recruit's oversized round one (Clay.capShape).
   Clay.drawCap = (ctx, x, y, gy, size, color, cap, spin, alpha, band, shape) => {
     const lift = y - gy;
     ctx.save();
@@ -296,6 +302,7 @@
     ctx.translate(x, y);
     ctx.rotate(spin);
     if (shape === 'box') { boxCap(ctx, size, color, band); ctx.restore(); return; }
+    if (shape === 'big') { bigCap(ctx, size, color, band); ctx.restore(); return; }
     const r = size * (cap ? 0.15 : 0.17);
     ctx.beginPath();
     ctx.ellipse(0, 0, r, r * 0.85, 0, Math.PI, Math.PI * 2);
@@ -359,6 +366,42 @@
     ctx.strokeStyle = ink;
     ctx.lineWidth = lw;
     ctx.stroke();
+  };
+
+  // The concept Recruit's helmet, far too big for him: a wide, slightly flattened round dome in full team colour
+  // with a short darker brim on its front rim; Heavy adds a silver band round it. Drawn round (0, 0), already turned.
+  const bigCap = (ctx, size, color, band) => {
+    const r = size * 0.25, ink = '#2a251d', lw = Math.max(1, size * 0.035);
+    ctx.lineJoin = 'round';
+    // the short brim, poking out of the front of the rim
+    ctx.beginPath();
+    ctx.ellipse(r * 0.95, r * 0.08, r * 0.38, r * 0.14, 0.1, 0, Math.PI * 2);
+    ctx.fillStyle = window.Draw.shade(color, -40);
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+    // the dome
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r, r * 0.82, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(0, 0, r, r * 0.2, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+    if (band) {
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.05, r * 0.97, r * 0.2, 0, 0, Math.PI);
+      ctx.strokeStyle = '#e9eff7';
+      ctx.lineWidth = Math.max(1.2, r * 0.22);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.3, -r * 0.5, r * 0.34, r * 0.14, -0.3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.28)';
+    ctx.fill();
   };
 
   // A puff of dust where a falling soldier lands (k 0-1).
