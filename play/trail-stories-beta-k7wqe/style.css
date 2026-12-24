@@ -33,7 +33,7 @@ h1, h2, h3 { font-family: var(--font-head); font-weight: 700; margin: 0; line-he
 p { margin: 0; }
 a { color: var(--forest); font-weight: 600; text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid var(--forest); outline-offset: 2px; }
-#app { max-width: 1180px; margin: 0 auto; padding: 16px 16px 200px; }
+#app { max-width: 1180px; margin: 0 auto; padding: calc(16px + var(--safe-area-inset-top, 0px)) 16px calc(200px + var(--safe-area-inset-bottom, 0px)); }
 
 button, select { font: 600 17px/1.2 var(--font-body); color: var(--ink); background: var(--card); border: 2px solid var(--ink);
   border-radius: var(--r); padding: 9px 14px; min-height: 48px; cursor: pointer; }
@@ -66,6 +66,12 @@ button.primary { background: var(--forest); border-color: var(--forest); color: 
 .walk-read { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; color: var(--ink-2); }
 .walk-read strong { font: 700 24px/1.2 var(--font-head); color: var(--ink); }
 #mile { width: 100%; accent-color: var(--forest); height: 36px; }
+#live { display: flex; flex-direction: column; gap: 8px; }
+#live[hidden] + .hint { margin: 0; }
+#liveBtn { font-size: 20px; padding: 12px 22px; min-height: 56px; }
+#liveStatus { font-weight: 700; }
+#liveStatus[data-status="on"] { color: var(--forest); }
+#before ul { padding-left: 20px; margin: 12px 0; display: grid; gap: 10px; }
 .walk-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .check { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 17px; }
 .check input { width: 24px; height: 24px; accent-color: var(--forest); }
@@ -164,7 +170,7 @@ button.primary { background: var(--forest); border-color: var(--forest); color: 
 .section-title { font-size: 21px; margin: 18px 0 10px; }
 
 /* bottom dock: what's playing, and the two main views */
-#dock { position: fixed; left: 0; right: 0; bottom: 0; background: var(--paper); border-top: 3px solid var(--ink); padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+#dock { position: fixed; left: 0; right: 0; bottom: 0; background: var(--paper); border-top: 3px solid var(--ink); padding: 8px 12px calc(8px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom))); }
 #dock > * { max-width: 760px; margin: 0 auto; }
 #nowPlaying { display: flex; align-items: center; gap: 10px; padding: 0 0 8px; }
 #nowTitle { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -192,3 +198,6 @@ dialog h3 { font-size: 18px; }
 
 /* the feedback panel follows this app's look */
 :root { --ohfb-bg: var(--card); --ohfb-ink: var(--ink); --ohfb-muted: var(--ink-2); --ohfb-accent: var(--forest); --ohfb-on-accent: var(--on-forest); --ohfb-line: var(--line); --ohfb-font: var(--font-body); }
+/* In the app: keeps the page from sliding under the clock and battery. */
+body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--safe-area-inset-top, 0px); background: var(--paper); z-index: 5; }
+.app #map.tall { height: 290px; } /* so Start my walk shows without scrolling */

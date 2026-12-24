@@ -6,10 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Trail Pal test</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&family=Zilla+Slab:wght@600;700&display=swap">
-  <link rel="stylesheet" href="style.css?v=my1shgop">
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="style.css?v=my1uf1lz">
 </head>
 <body>
   <div id="app">
@@ -36,7 +34,13 @@
             <span id="placeRead"></span>
           </label>
           <input id="mile" type="range" min="0" max="10" step="0.01" value="0">
-          <p class="hint">Slide to pretend you're walking. This test doesn't use your real location.</p>
+          <div id="live" hidden>
+            <p id="liveStatus" role="status" hidden></p>
+            <div class="walk-row"><button id="liveBtn" class="primary">Start my walk</button>
+              <button id="fixBtn" hidden>Open settings</button></div>
+            <p class="hint" id="liveHint">Follows you by GPS and reads each stop as you reach it, even with the screen off.</p>
+          </div>
+          <p class="hint" id="tryHint">Slide to pretend you're walking. This test doesn't use your real location.</p>
           <div class="walk-row">
             <button id="walkBtn" class="primary"><span class="ic" aria-hidden="true">▶</span> <span class="tx">Walk</span></button>
             <select id="speed" aria-label="Walking speed">
@@ -103,9 +107,19 @@
     </nav>
   </div>
 
+  <dialog id="before">
+    <h2>Before you start</h2>
+    <ul>
+      <li><strong>Location:</strong> your phone will ask. Choose "Precise" and "While using the app". It's used on this phone, only during a walk, and is never saved or sent.</li>
+      <li><strong>Screen off:</strong> put your phone away and keep walking. To stop, use the notification or come back here.</li>
+      <li><strong>Not a safety tool:</strong> Trail Pal tells stories. It isn't for finding your way or for emergencies, and it can't know about closures.</li>
+    </ul>
+    <div class="menu-actions"><button id="beforeNo">Not now</button><button id="beforeYes" class="primary">Start my walk</button></div>
+  </dialog>
+
   <dialog id="menu">
     <h2>Trail Pal test</h2>
-    <p>A desk test of two walks: one in the Great Smoky Mountains and one near Bend, Oregon. Pick your trail at the top of the page. You move along the trail with the slider. Nothing you do here leaves your device.</p>
+    <p id="aboutTest">A desk test of two walks: one in the Great Smoky Mountains and one near Bend, Oregon. Pick your trail at the top of the page. You move along the trail with the slider. Nothing you do here leaves your device.</p>
     <label class="field">Colors
       <select id="theme"><option value="auto">Match my device</option><option value="light">Light (best in sun)</option><option value="dark">Dark (dawn and dusk)</option></select>
     </label>
@@ -126,16 +140,17 @@
       <li>Stories: written for this test from the sources listed under each one. They're drafts and still need a fact check.</li>
     </ul>
     <p class="hint" id="gathered"></p>
+    <p id="privacyLink" hidden><a href="privacy.html">Privacy policy</a></p>
     <div class="menu-actions">
       <button id="feedbackBtn">Send feedback</button>
       <button id="closeMenu" class="primary">Done</button>
     </div>
   </dialog>
 
-  <script src="data/trails.js?v=my1shgop"></script>
+  <script src="data/trails.js?v=my1uf1lz"></script>
   <script>
     // Which trail to open: the one in the link (?trail=water-and-lava), else the last one used here, else the first.
-    const V = '?v=my1shgop';
+    const V = '?v=my1uf1lz';
     const TRAIL_ID = (() => {
       const known = (id) => window.TRAILS.some((t) => t.id === id);
       const asked = new URLSearchParams(location.search).get('trail');
@@ -146,7 +161,7 @@
     })();
     document.write('<script src="data/' + TRAIL_ID + '.js' + V + '"><\/script><script src="audio/' + TRAIL_ID + '/manifest.js' + V + '"><\/script>');
   </script>
-  <script src="oh-feedback.js?v=my1shgop"></script>
-  <script src="app.js?v=my1shgop"></script>
+  <script src="oh-feedback.js?v=my1uf1lz"></script>
+  <script src="app.js?v=my1uf1lz"></script>
 </body>
 </html>

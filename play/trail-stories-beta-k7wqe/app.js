@@ -1,6 +1,10 @@
 // Trail Pal test: pick a trail and walk it with a slider.
 // Two parts: "The Walk" (every stop is read aloud when you reach it) and "Field guide" (browse; nothing plays on its own).
-const VERSION = '0.7';
+const VERSION = '0.8';
+const APP = !!window.Capacitor?.isNativePlatform?.(); // the Android app, rather than the web test
+if (APP) document.body.classList.add('app');
+const Walk = APP ? window.Capacitor.Plugins.Walk : null; // android/…/WalkService.java follows the GPS and reads aloud there
+let live = null; // what the walking service last told us, while a real walk is on
 const S = window.SECTION;
 const $ = (q) => document.querySelector(q);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -33,7 +37,9 @@ const state = {
 
 // ---------- trail helpers ----------
 const pointAt = (mi) => S.trail.find((p) => p.mi >= mi) || S.trail.at(-1);
-const reached = (s, mi = state.mile) => mi >= s.mi - REACHED;
+const reached = (s, mi = state.mile) => (live?.dir < 0 ? mi <= readAt(s) + REACHED : mi >= s.mi - REACHED);
+// Walking the other way, a stop is read just before its place from that side (same rule as WalkEngine.java).
+const readAt = (s) => (live?.dir < 0 ? Math.max(0, Math.min(TOTAL, 2 * s.spot - s.mi)) : s.mi);
 const willRead = (s) => (state.readMode === 'picks' ? state.picks.has(s.id) : s.intro || state.topics.has(s.tab));
 const zoneAt = (mi) => S.nature.zones.find((z) => mi >= z.from && mi <= z.to) || S.nature.zones.at(-1);
 const rockAt = (mi) => S.rocks.find((r) => mi >= r.from && mi <= r.to + 0.25) || S.rocks.at(-1);
@@ -46,6 +52,7 @@ function applyTheme() {
   const t = store.get('theme', 'auto');
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
   const cs = getComputedStyle(document.documentElement);
+  window.Capacitor?.Plugins?.SystemBars?.setStyle({ style: cs.colorScheme.includes('dark') ? 'DARK' : 'LIGHT' }); // clock and battery readable on our background
   for (const k of ['paper', 'card', 'ink', 'ink-2', 'forest', 'line', 'trail-ahead', 'blaze', 'bark']) C[k] = cs.getPropertyValue('--' + k).trim();
 }
 
@@ -78,7 +85,8 @@ function drawMap() {
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
   };
   line(0, TOTAL, C['trail-ahead'], 6);
-  line(0, state.mile, C.forest, 6);
+  if (live) line(Math.min(live.from, state.mile), Math.max(live.from, state.mile), C.forest, 6); // only what you've really walked
+  else line(0, state.mile, C.forest, 6);
   // a white blaze at each stop (filled green once heard)
   for (const s of S.stories) {
     const p = pointAt(s.mi), [x, y] = proj(p.lat, p.lng), big = speaking?.id === s.id;
@@ -101,14 +109,18 @@ function drawMap() {
     ctx.fillStyle = C.ink; ctx.fillText(pl.name, lx, ly);
   }
   if (state.focus) drawFocus(ctx, w);
-  const me = pointAt(state.mile), [mx, my] = proj(me.lat, me.lng);
-  ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2); ctx.fillStyle = C.card; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = C.ink; ctx.stroke();
-  ctx.beginPath(); ctx.arc(mx, my, 7, 0, Math.PI * 2); ctx.fillStyle = C.forest; ctx.fill();
+  if (live && !['on', 'off'].includes(live.status) && live.from < 0) { /* no position yet: no dot */ } else drawMe(ctx, w, h);
   ctx.fillStyle = C.ink; ctx.textAlign = 'left'; ctx.font = '700 13px "Source Sans 3", system-ui, sans-serif';
   ctx.fillText('N ↑', 10, 16);
   const barPx = (1 / 69.17) * sc; // one mile is about 1/69 of a degree of latitude
   ctx.fillRect(10, h - 14, barPx, 3); ctx.fillText('1 mile', 14 + barPx, h - 12);
   ctx.textAlign = 'right'; ctx.fillText(S.mapNote || '', w - 10, h - 12);
+}
+function drawMe(ctx, w, h) {
+  const me = pointAt(state.mile), off = live?.status === 'off' && live.ll, [mx, my] = off ? proj(...live.ll) : proj(me.lat, me.lng);
+  if (off && (mx < 0 || my < 0 || mx > w || my > h)) return; // too far away to be on this map
+  ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2); ctx.fillStyle = C.card; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = C.ink; ctx.stroke();
+  ctx.beginPath(); ctx.arc(mx, my, 7, 0, Math.PI * 2); ctx.fillStyle = C.forest; ctx.fill();
 }
 // "Show on map": a pin on the place a stop is about, a dashed line from where you hear it, and its name.
 function drawFocus(ctx, w) {
@@ -149,7 +161,7 @@ function drawProfile() {
   ctx.textAlign = 'center'; ctx.fillText(`${Math.max(...fts).toLocaleString()} ft high · ${Math.min(...fts).toLocaleString()} ft low`, w / 2, h - 3);
 }
 function mileFromMap(ev) {
-  if (!proj) return;
+  if (!proj || live) return;
   const r = map.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
   let best = 0, d = Infinity;
   for (const p of S.trail) { const [px, py] = proj(p.lat, p.lng), dd = (px - x) ** 2 + (py - y) ** 2; if (dd < d) { d = dd; best = p.mi; } }
@@ -226,12 +238,15 @@ function speakWithDevice(item) {
 // After a topic or pick changes: forget queued stops that won't be read now, and stop one that's playing on its own.
 // (A stop you pressed Listen on is never cut off: only ones the walk started.)
 function dropUnread() {
+  if (live) return sendReading();
   for (let i = queue.length - 1; i >= 0; i--) if (S.stories.includes(queue[i]) && !willRead(queue[i])) queue.splice(i, 1);
   if (speaking && S.stories.includes(speaking) && !willRead(speaking) && speaking.id !== byHand) stopSpeaking();
 }
 let byHand = null; // the stop you last pressed Listen on
 function finish(item) { if (S.stories.includes(item)) state.heard.add(item.id); next(); }
-function stopSpeaking() { queue.length = 0; speaking = null; player?.pause(); player = null; synth?.cancel(); next(); }
+function stopSpeaking() {
+  if (live) { Walk.stopReading(); return; }
+  queue.length = 0; speaking = null; player?.pause(); player = null; synth?.cancel(); next(); }
 $('#stopBtn').onclick = stopSpeaking;
 
 // ---------- walking ----------
@@ -239,7 +254,7 @@ function setWalking(on) {
   state.walking = on;
   clearInterval(walkTimer);
   $('#walkBtn .ic').textContent = on ? '❚❚' : '▶';
-  $('#walkBtn .tx').textContent = on ? 'Pause' : 'Walk';
+  $('#walkBtn .tx').textContent = on ? 'Pause' : APP ? 'Pretend walk' : 'Walk';
   if (!on) { pausedForStory = false; return; }
   if (state.mile >= TOTAL) setMile(0, 'jump');
   catchUp();
@@ -327,20 +342,20 @@ function updateWalk() {
   const list = $('#stops'), here = list.querySelector('.here');
   if (!here) return;
   // Keep the "You are here" line between the stops behind you and the stops ahead.
-  const nextStop = S.stories.find((s) => !reached(s));
+  const nextStop = S.stories.find((s) => (live?.dir < 0 ? reached(s) : !reached(s)));
   const anchor = nextStop ? list.querySelector(`[data-id="${CSS.escape(nextStop.id)}"]`) : null;
   if (anchor ? here.nextElementSibling !== anchor : here !== list.lastElementChild) list.insertBefore(here, anchor);
   here.textContent = `You are here · mile ${state.mile.toFixed(1)}`;
   for (const s of S.stories) {
     const li = list.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
-    const playing = speaking?.id === s.id, heard = state.heard.has(s.id), dist = Math.max(0.1, s.mi - state.mile).toFixed(1);
+    const playing = speaking?.id === s.id, heard = state.heard.has(s.id), dist = Math.max(0.1, live ? Math.abs(readAt(s) - state.mile) : s.mi - state.mile).toFixed(1);
     const quiet = state.readMode === 'picks' ? 'not picked' : 'not read aloud';
     li.querySelector('.kind').textContent = s.intro ? (state.readMode === 'picks' ? 'Introduction' : 'Introduction · always read') : KIND[s.tab];
     const star = li.querySelector('.pick'), picked = state.picks.has(s.id);
     star.textContent = picked ? '★' : '☆'; star.setAttribute('aria-pressed', picked);
     li.querySelector('.status').textContent = playing ? 'Reading now' : heard ? 'Heard ✓'
       : !willRead(s) ? (reached(s) ? cap(quiet) : state.readMode === 'picks' ? `in ${dist} mi` : `in ${dist} mi · ${quiet}`) // the empty star already says "not picked"
-      : state.passed.has(s.id) ? 'Passed' : queue.includes(s) ? 'Up next' : reached(s) ? 'Here' : `in ${dist} mi`;
+      : state.passed.has(s.id) ? 'Passed' : queue.includes(s) || live?.queue?.includes(s.id) ? 'Up next' : reached(s) ? 'Here' : `in ${dist} mi`;
     li.classList.toggle('heard', heard); li.classList.toggle('playing', playing); li.classList.toggle('muted', !willRead(s));
     // A row opens only when you open it, or while it's being read.
     const open = playing || state.open.has(s.id), body = li.querySelector('.row-body');
@@ -540,11 +555,13 @@ document.addEventListener('click', (e) => {
   if ((b = t('[data-listen]'))) {
     const s = S.stories.find((x) => x.id === b.dataset.listen);
     if (speaking?.id === s.id) return stopSpeaking();
+    if (live) return Walk.play({ id: s.id, title: s.title });
     stopSpeaking(); byHand = s.id; return say(s);
   }
   // Field guide: the same recorded voice as the walk (ids match S.listen), or the device voice if there's no recording.
   const guideSay = (item) => {
     const playing = speaking?.id === item.id;
+    if (live && !playing) return Walk.play({ id: item.id, title: item.title });
     stopSpeaking();
     if (!playing) say(item);
   };
@@ -617,10 +634,11 @@ $('#feedbackBtn').onclick = () => { $('#menu').close(); OHFeedback.open({ app: '
 $('#theme').value = store.get('theme', 'auto');
 $('#theme').onchange = (e) => { store.set('theme', e.target.value); applyTheme(); drawMap(); drawProfile(); };
 $('#rate').value = store.get('rate', 1);
-$('#rate').oninput = (e) => { store.set('rate', +e.target.value); if (player) player.playbackRate = +e.target.value; };
+$('#rate').oninput = (e) => { store.set('rate', +e.target.value); if (player) player.playbackRate = +e.target.value; if (live) sendReading(); };
 $('#voice').onchange = (e) => store.set('voice', e.target.value);
 // Narrator: the recorded voices first, then the device's own voice.
 $('#narrator').innerHTML = AUDIO.voices.map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('') + '<option value="device">This device\'s voice</option>';
+if (!synth) $('#narrator [value=device]').remove(); // Android apps have no built-in reading voice here
 $('#narrator').value = store.get('narrator', AUDIO.voices[0]?.id || 'device');
 if (!$('#narrator').value) $('#narrator').value = AUDIO.voices[0]?.id || 'device';
 function narratorChanged() {
@@ -633,7 +651,77 @@ function narratorChanged() {
 narratorChanged();
 $('#narrator').onchange = (e) => { store.set('narrator', e.target.value); narratorChanged(); };
 $('#autoRead').checked = store.get('autoRead', true);
-$('#autoRead').onchange = (e) => { store.set('autoRead', e.target.checked); if (e.target.checked) catchUp(); };
+$('#autoRead').onchange = (e) => { store.set('autoRead', e.target.checked); if (live) return sendReading(); if (e.target.checked) catchUp(); };
+
+// ---------- a real walk (Android app only) ----------
+// The service follows the GPS and reads aloud, screen on or off. These screens only show what it says.
+const readingIds = () => ($('#autoRead').checked ? S.stories.filter(willRead).map((s) => s.id) : []);
+const sendReading = () => Walk.setReading({ ids: readingIds(), rate: +$('#rate').value });
+const itemFor = (p) => S.stories.find((s) => s.id === p.id) || LISTEN[p.id] || p;
+function onWalk(w) {
+  const was = !!live;
+  if (w.active && w.trail !== S.id) { location.search = '?trail=' + encodeURIComponent(w.trail); return; }
+  live = w.active ? w : null;
+  if (live && !was) { setWalking(false); queue.length = 0; player?.pause(); player = null; }
+  if (live || was) {
+    speaking = live?.playing ? itemFor(live.playing) : null;
+    $('#nowPlaying').hidden = !speaking;
+    if (speaking) $('#nowTitle').textContent = speaking.title;
+    if (live) {
+      state.heard = new Set(live.heard);
+      state.passed = new Set(live.from < 0 ? [] : S.stories.filter((s) => reached(s, live.mile) && !state.heard.has(s.id) && !live.queue.includes(s.id) && speaking?.id !== s.id).map((s) => s.id));
+      if (live.from >= 0) state.mile = +live.mile.toFixed(2);
+    }
+    setMile(state.mile, 'show');
+    syncGuideButtons();
+  }
+  showLive();
+}
+const LIVE_SAYS = {
+  on: () => 'On the trail. You can turn the screen off.',
+  off: () => `You're ${live.offMi < 0.2 ? 'a little way' : (live.offMi < 10 ? live.offMi.toFixed(1) : Math.round(live.offMi).toLocaleString()) + ' miles'} from the trail. Stories start when you reach it.`,
+  searching: () => 'Finding where you are… This is quicker outside, with a clear view of the sky.',
+  gpsoff: () => 'Location is turned off on this phone.',
+};
+let trouble = ''; // why a walk couldn't start: 'denied' or 'approximate'
+function showLive() {
+  if (!APP) return;
+  const on = !!live;
+  $('#liveBtn').textContent = on ? 'End walk' : 'Start my walk';
+  $('#liveBtn').classList.toggle('primary', !on);
+  $('#liveHint').hidden = on;
+  for (const q of ['#mile', '#tryHint', '#walkBtn', '#speed']) $(q).hidden = on;
+  $('#trail').disabled = on;
+  const says = on ? LIVE_SAYS[live.status]() : trouble === 'approximate' ? 'Trail Pal needs your precise location to know which stop you\'re at. In settings: Permissions, Location, then turn on "Use precise location".'
+    : trouble === 'denied' ? 'Trail Pal can\'t follow your walk without your location. In settings: Permissions, Location, then "Allow only while using the app".' : trouble;
+  $('#liveStatus').textContent = says; $('#liveStatus').hidden = !says; $('#liveStatus').dataset.status = on ? live.status : 'trouble';
+  $('#fixBtn').hidden = !(on ? live.status === 'gpsoff' : ['approximate', 'denied'].includes(trouble));
+  if (on && live.status !== 'on') { $('#mileRead').textContent = live.status === 'off' ? 'Off the trail' : live.from < 0 ? 'Looking for you' : $('#mileRead').textContent; if (live.from < 0) { $('#elevRead').textContent = ''; $('#placeRead').textContent = ''; } }
+}
+async function startWalk() {
+  store.set('walkedBefore', true); trouble = '';
+  stopSpeaking(); setWalking(false);
+  try {
+    await Walk.start({ trail: S.id, name: S.name, voice: recorded(S.stories[0].id) ? narrator() : AUDIO.voices[0].id,
+      points: S.trail.map((p) => [p.mi, p.lat, p.lng]), stops: S.stories.map((s) => ({ id: s.id, title: s.title, mi: s.mi, spot: s.spot, intro: !!s.intro })),
+      ids: readingIds(), rate: +$('#rate').value });
+  } catch (e) { trouble = ['approximate', 'denied'].includes(e.message) ? e.message : 'The walk couldn\'t start. Please try again, and tell us with Send feedback if it keeps happening.'; showLive(); }
+}
+if (APP) {
+  $('#live').hidden = false; $('#privacyLink').hidden = false;
+  $('#mile').before($('#live'), $('#tryHint')); // the real walk first, the pretend one under it
+  $('#walkBtn').classList.remove('primary'); $('#walkBtn .tx').textContent = 'Pretend walk';
+  $('#tryHint').textContent = 'At home? Slide to pretend you\'re walking.';
+  $('#aboutTest').textContent = 'A test of two walks: one in the Great Smoky Mountains and one near Bend, Oregon. Everything is stored in the app, so it works without a signal.';
+  $('#liveBtn').onclick = () => (live ? Walk.end() : store.get('walkedBefore', false) ? startWalk() : $('#before').showModal());
+  $('#beforeNo').onclick = () => $('#before').close();
+  $('#beforeYes').onclick = () => { $('#before').close(); startWalk(); };
+  $('#fixBtn').onclick = () => Walk.openSettings({ which: live ? 'gps' : 'app' });
+  Walk.addListener('walk', onWalk);
+  const check = () => Walk.getState().then((w) => { if (w.active || live) onWalk(w); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  setTimeout(check, 0); // a walk may already be going
+}
 
 // ---------- start ----------
 $('#sectionName').textContent = `${TOTAL.toFixed(1)} miles, one way · ${S.area}`;
