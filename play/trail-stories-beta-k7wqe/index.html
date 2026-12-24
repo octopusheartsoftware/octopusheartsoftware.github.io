@@ -9,13 +9,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&family=Zilla+Slab:wght@600;700&display=swap">
-  <link rel="stylesheet" href="style.css?v=mvyir7mr">
+  <link rel="stylesheet" href="style.css?v=my1shgop">
 </head>
 <body>
   <div id="app">
     <header id="top">
       <div>
         <h1>Trail Pal</h1>
+        <label class="sub trail-pick"><span class="vh">Trail</span><select id="trail"></select></label>
         <p class="sub" id="sectionName"></p>
       </div>
       <span class="tag">Test</span>
@@ -104,7 +105,7 @@
 
   <dialog id="menu">
     <h2>Trail Pal test</h2>
-    <p>A desk test of one section of the Appalachian Trail. You move along the trail with the slider. Nothing you do here leaves your device.</p>
+    <p>A desk test of two walks: one in the Great Smoky Mountains and one near Bend, Oregon. Pick your trail at the top of the page. You move along the trail with the slider. Nothing you do here leaves your device.</p>
     <label class="field">Colors
       <select id="theme"><option value="auto">Match my device</option><option value="light">Light (best in sun)</option><option value="dark">Dark (dawn and dusk)</option></select>
     </label>
@@ -114,7 +115,7 @@
     <label class="field">Reading speed <input id="rate" type="range" min="0.7" max="1.3" step="0.05" value="1"></label>
     <h3>Where the information comes from</h3>
     <ul class="credits">
-      <li>Trail line: National Park Service and Appalachian Trail Conservancy</li>
+      <li>Trail line: <span id="trailCredit"></span></li>
       <li>Elevation: USGS 3D Elevation Program</li>
       <li>Plants and animals: GBIF.org, only records free for any use (CC0 and CC BY), with each photo's author shown</li>
       <li>Rocks: Macrostrat (CC BY 4.0)</li>
@@ -131,9 +132,21 @@
     </div>
   </dialog>
 
-  <script src="data/smokies-kuwohi-charlies-bunion.js?v=mvyir7mr"></script>
-  <script src="audio/manifest.js?v=mvyir7mr"></script>
-  <script src="oh-feedback.js?v=mvyir7mr"></script>
-  <script src="app.js?v=mvyir7mr"></script>
+  <script src="data/trails.js?v=my1shgop"></script>
+  <script>
+    // Which trail to open: the one in the link (?trail=water-and-lava), else the last one used here, else the first.
+    const V = '?v=my1shgop';
+    const TRAIL_ID = (() => {
+      const known = (id) => window.TRAILS.some((t) => t.id === id);
+      const asked = new URLSearchParams(location.search).get('trail');
+      let last = null; try { last = JSON.parse(localStorage.getItem('ts2.trail')); } catch {}
+      const id = known(asked) ? asked : known(last) ? last : window.TRAILS[0].id;
+      try { localStorage.setItem('ts2.trail', JSON.stringify(id)); } catch {}
+      return id;
+    })();
+    document.write('<script src="data/' + TRAIL_ID + '.js' + V + '"><\/script><script src="audio/' + TRAIL_ID + '/manifest.js' + V + '"><\/script>');
+  </script>
+  <script src="oh-feedback.js?v=my1shgop"></script>
+  <script src="app.js?v=my1shgop"></script>
 </body>
 </html>

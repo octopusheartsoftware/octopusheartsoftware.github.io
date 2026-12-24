@@ -1,6 +1,6 @@
-// Trail Pal test: walk one trail section with a slider.
+// Trail Pal test: pick a trail and walk it with a slider.
 // Two parts: "The Walk" (every stop is read aloud when you reach it) and "Field guide" (browse; nothing plays on its own).
-const VERSION = '0.6';
+const VERSION = '0.7';
 const S = window.SECTION;
 const $ = (q) => document.querySelector(q);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -19,13 +19,15 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('ts2.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('ts2.' + k, JSON.stringify(v)); } catch {} },
 };
+// Picks and sightings belong to one trail. The Smokies walk came first, so its keys have no trail name in them.
+const mine = (k) => (S.id === 'smokies-kuwohi-charlies-bunion' ? k : k + '.' + S.id);
 const state = {
   mile: 0, view: store.get('view', 'walk'), guide: store.get('guide', 'nature'), month: store.get('month', new Date().getMonth() + 1),
   group: 'all', topics: new Set(store.get('topics', TOPICS.map(([t]) => t))),
   heard: new Set(), passed: new Set(), open: new Set(), walking: false, focus: null,
   // Planning ahead: 'all' reads every stop (by topic); 'picks' reads only the stops you picked, so nothing else interrupts.
-  readMode: store.get('readMode', 'all'), picks: new Set(store.get('picks', [])),
-  seen: store.get('seen', {}), // "I saw it": { id: { t: time, mi: trail mile, name? } }, kept on this device only; "my-" ids are typed in by the hiker
+  readMode: store.get('readMode', 'all'), picks: new Set(store.get(mine('picks'), [])),
+  seen: store.get(mine('seen'), {}), // "I saw it": { id: { t: time, mi: trail mile, name? } }, kept on this device only; "my-" ids are typed in by the hiker
   logApp: store.get('logApp', 'inat'), // where "Log it" goes: iNaturalist (anything living) or eBird (birds)
 };
 
@@ -55,6 +57,10 @@ function canvas(cv) {
   cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
   const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w: r.width, h: r.height };
+}
+{ // a trail that runs north to south gets a taller map
+  const la = S.trail.map((p) => p.lat), ln = S.trail.map((p) => p.lng);
+  if ((Math.max(...la) - Math.min(...la)) > 1.1 * (Math.max(...ln) - Math.min(...ln)) * Math.cos(la[0] * Math.PI / 180)) map.classList.add('tall');
 }
 function drawMap() {
   const { ctx, w, h } = canvas(map);
@@ -102,7 +108,7 @@ function drawMap() {
   ctx.fillText('N ↑', 10, 16);
   const barPx = (1 / 69.17) * sc; // one mile is about 1/69 of a degree of latitude
   ctx.fillRect(10, h - 14, barPx, 3); ctx.fillText('1 mile', 14 + barPx, h - 12);
-  ctx.textAlign = 'right'; ctx.fillText('Tennessee ↑  North Carolina ↓', w - 10, h - 12);
+  ctx.textAlign = 'right'; ctx.fillText(S.mapNote || '', w - 10, h - 12);
 }
 // "Show on map": a pin on the place a stop is about, a dashed line from where you hear it, and its name.
 function drawFocus(ctx, w) {
@@ -193,7 +199,7 @@ let player = null;
 const narrator = () => $('#narrator').value;
 const recorded = (id) => !!AUDIO.files[narrator()]?.includes(id);
 function play(item) {
-  player = new Audio(`audio/${narrator()}/${item.id}.mp3${AUDIO.v ? '?v=' + AUDIO.v : ''}`); // v: set by publish.js so re-recordings aren't served from an old saved copy
+  player = new Audio(`audio/${S.id}/${narrator()}/${item.id}.mp3${AUDIO.v ? '?v=' + AUDIO.v : ''}`); // v: set by publish.js so re-recordings aren't served from an old saved copy
   player.playbackRate = +$('#rate').value;
   const done = (fn) => () => { if (speaking === item) fn(); };
   player.onended = done(() => { player = null; finish(item); });
@@ -364,12 +370,7 @@ function guideRow(x, status) {
       <span class="row-title"><span class="kind">${esc(x.kind)}</span><span class="name">${esc(x.name)}</span></span><span class="status">${esc(status)}</span></button>
     <div class="row-body"${open ? '' : ' hidden'}>${open ? x.body : ''}</div></li>`;
 }
-function rockText(r) {
-  const made = r.made.length > 1 ? r.made.slice(0, -1).join(', ') + ' and ' + r.made.at(-1) : r.made[0];
-  return `The ${r.name}${made ? `: mostly ${made}` : ''}. It's about ${r.ma} million years old, from the ${r.age}.`
-    + (r.squeezed ? ' It started out as mud and sand, then was squeezed and heated deep underground when the Appalachians were pushed up.' : '')
-    + (r.pyrite ? ' In places it holds pyrite, fool\'s gold.' : '');
-}
+const rockText = (r) => r.say; // written by tools/build.js
 // Where a species' "About it" comes from, said plainly.
 function aboutCredit(s) {
   const wiki = s.wiki ? `<a href="${esc(s.wiki)}" target="_blank" rel="noopener">Wikipedia</a>` : '';
@@ -455,8 +456,8 @@ function renderGuide(fromWalk = false) {
     // Hand-picked well-known ones first (the sighting records barely include them), then what people have recorded here.
     const common = (S.nature.common || []).filter((c) => c.months.includes(state.month) && inGroup(c.group));
     const card = speciesCard;
-    if (common.length) html += `<h3 class="section-title" style="margin-top:0">Common along this ridge</h3>
-      <p class="guide-note">Well-known plants and animals of the high crest, picked from the park's official species list.</p>
+    if (common.length) html += `<h3 class="section-title" style="margin-top:0">${esc(S.commonTitle)}</h3>
+      <p class="guide-note">${esc(S.commonNote)}</p>
       <div class="species">${common.map((c) => card({ ...c, aboutFrom: 'written' }, c.id, c.when)).join('')}</div>
       <h3 class="section-title">Recorded on this stretch</h3>`;
     html += items.length ? `<div class="species">${items.map((s) => card(s, 'sp-' + s.key, `${s.n} record${s.n === 1 ? '' : 's'}`)).join('')}</div>`
@@ -465,7 +466,7 @@ function renderGuide(fromWalk = false) {
   } else if (state.guide === 'seen') {
     const list = Object.entries(state.seen).map(([id, v]) => ({ id, ...v, s: speciesById(id) })).filter((x) => x.s).sort((a, b) => b.t - a.t);
     html += `<p class="guide-note">Everything you've marked "I saw it" or written in, newest first. Your sightings stay on this phone; Trail Pal doesn't send them anywhere.
-      To add one to the science record, press "Log it" (it opens a free citizen-science app).</p>`;
+      To add one to the science record, press "Log it" (it opens a free citizen-science app).${window.TRAILS.some((t) => t.id !== S.id && Object.keys(store.get(t.id === 'smokies-kuwohi-charlies-bunion' ? 'seen' : 'seen.' + t.id, {})).length) ? ' This list is for this trail; switch trails at the top to see your others.' : ''}</p>`;
     if (!list.length) html += `<p class="panel empty">Nothing yet. When you spot a plant or animal from the Nature list, press "I saw it" on its card and it'll be kept here. Something that isn't listed? Write it in below.</p>`;
     const days = [...new Set(list.map((x) => dayName(x.t)))];
     const line = (x) => `Seen ${new Date(x.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} near mile ${x.mi.toFixed(1)}`;
@@ -492,7 +493,7 @@ function renderGuide(fromWalk = false) {
         body: `<p>${esc(p.text)}</p><div class="actions"><button data-say="wiki-${i}">▶ Listen</button></div>
           <p class="credit">From <a href="${esc(p.url)}" target="_blank" rel="noopener">Wikipedia</a> (CC BY-SA). Not yet checked against original sources.</p>` })),
     ].sort((a, b) => Math.abs(a.mi - state.mile) - Math.abs(b.mi - state.mile));
-    html += `<p class="guide-note">Closest to you first.</p><ol class="rows">` + items.map((x) => guideRow(x, away(x.mi))).join('') + '</ol>';
+    html += !items.length ? `<p class="panel empty">We haven't found old photos, newspapers or other nearby places for this trail yet.</p>` : `<p class="guide-note">Closest to you first.</p><ol class="rows">` + items.map((x) => guideRow(x, away(x.mi))).join('') + '</ol>';
   }
   $('#guide').innerHTML = html;
   const m = $('#month'); if (m) m.onchange = (e) => { state.month = +e.target.value; store.set('month', state.month); renderGuide(); };
@@ -500,7 +501,7 @@ function renderGuide(fromWalk = false) {
     e.preventDefault();
     const name = $('#otherName').value.trim().replace(/\s+/g, ' ');
     if (!name) return $('#otherName').focus();
-    state.seen['my-' + Date.now()] = { t: Date.now(), mi: state.mile, name }; store.set('seen', state.seen);
+    state.seen['my-' + Date.now()] = { t: Date.now(), mi: state.mile, name }; store.set(mine('seen'), state.seen);
     $('#otherName').value = '';
     if (state.guide === 'seen') renderGuide();
     toast(`Added "${name}" to My sightings.`);
@@ -565,7 +566,7 @@ document.addEventListener('click', (e) => {
   if ((b = t('[data-seen]'))) {
     const id = b.dataset.seen;
     if (state.seen[id]) delete state.seen[id]; else state.seen[id] = { t: Date.now(), mi: state.mile };
-    store.set('seen', state.seen);
+    store.set(mine('seen'), state.seen);
     if (state.guide === 'seen') return renderGuide();
     b.closest('.seen-slot').innerHTML = seenButtons(id); // update in place so an open "About it" stays open
     return;
@@ -579,7 +580,7 @@ document.addEventListener('click', (e) => {
     return toast(`Copied "${name}". In ${app.name}, ${app === LOG_APPS.ebird ? 'start a checklist and paste the name as the bird' : 'add your photo and paste the name as the species'}.`);
   }
   if ((b = t('[data-unsee]'))) {
-    delete state.seen[b.dataset.unsee]; store.set('seen', state.seen);
+    delete state.seen[b.dataset.unsee]; store.set(mine('seen'), state.seen);
     return renderGuide();
   }
   if ((b = t('[data-logapp]'))) {
@@ -591,7 +592,7 @@ document.addEventListener('click', (e) => {
   if ((b = t('[data-pick]'))) {
     const id = b.dataset.pick;
     state.picks.has(id) ? state.picks.delete(id) : state.picks.add(id);
-    store.set('picks', [...state.picks]);
+    store.set(mine('picks'), [...state.picks]);
     dropUnread();
     return updateReadMode();
   }
@@ -601,7 +602,7 @@ document.addEventListener('click', (e) => {
     return updateReadMode();
   }
   if ((b = t('#clearPicks'))) {
-    state.picks.clear(); store.set('picks', []);
+    state.picks.clear(); store.set(mine('picks'), []);
     dropUnread();
     return updateReadMode();
   }
@@ -635,7 +636,10 @@ $('#autoRead').checked = store.get('autoRead', true);
 $('#autoRead').onchange = (e) => { store.set('autoRead', e.target.checked); if (e.target.checked) catchUp(); };
 
 // ---------- start ----------
-$("#sectionName").textContent = `${S.name} · ${TOTAL.toFixed(1)} miles · ${S.area.replace(" National Park", "")}`;
+$('#sectionName').textContent = `${TOTAL.toFixed(1)} miles, one way · ${S.area}`;
+$('#trailCredit').textContent = S.trailCredit;
+$('#trail').innerHTML = window.TRAILS.map((t) => `<option value="${esc(t.id)}"${t.id === S.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('');
+$('#trail').onchange = (e) => { stopSpeaking(); location.search = '?trail=' + encodeURIComponent(e.target.value); };
 $('#gathered').textContent = `Data gathered ${S.gathered}. Version ${VERSION}.`;
 if (!synth) $('#autoRead').closest('label').insertAdjacentHTML('afterend', '<p class="hint">This browser can\'t read aloud, but every stop can be read on screen.</p>');
 applyTheme();
